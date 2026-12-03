@@ -12392,7 +12392,7 @@ function bankaGunKomisyonFn(bankAd, donemler, tarih, komGirisBank){
 }
 
 // ── HESAP ÖZETİ MODÜLÜ ─────────────────────────────────────────────────────
-function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToast, bankaKom, komisyonGiderYaz, onIncele, defaultTarih, hesapSaglamaAylik, setHesapSaglamaAylik, giderler, setGiderler, giderKategoriler, setGiderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler}) {
+function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToast, bankaKom, komisyonGiderYaz, onIncele, onListeGit, defaultTarih, hesapSaglamaAylik, setHesapSaglamaAylik, giderler, setGiderler, giderKategoriler, setGiderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler}) {
   const genelToplamBolumStili = {};
   const [modTab, setModTab] = React.useState("gunluk"); // "gunluk" | "aylik"
   const [secTarih, setSecTarih] = React.useState(defaultTarih||TODAY());
@@ -12528,6 +12528,7 @@ function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToa
       TabSwitcher,
       h(AylikHesapOzeti,{tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHesapSaglamaAylik, showToast,
         komisyonGiderYaz, giderler, setGiderler, giderKategoriler, setGiderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler,
+        onListeGit,
         gunlukGit:(tarih)=>{setSecTarih(tarih);setModTab("gunluk");}})
     );
   }
@@ -12576,7 +12577,7 @@ function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToa
     // ── 2) Günün özeti: Ciro · Gider · Net ──
     div({style:{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:8,marginBottom:12}},
       [["Ciro",sistemTop,"var(--g)",gunKayitlar.length+" kayıt"],
-       ["Gider",gunGiderToplam,"#e06060",gunGiderToplam>0?"aşağıda listelendi":"yok"],
+       ["Gider",gunGiderToplam,"#e06060",(giderler||[]).filter(g=>g.tarih===secTarih).length+" kalem"],
        ["Net",sistemTop-gunGiderToplam,(sistemTop-gunGiderToplam)<0?"#e06060":"var(--gr)","ciro − gider"]].map(([lb,v,c,alt])=>
         div({key:lb,"data-t":"ozet-"+lb,style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:"10px 8px",textAlign:"center",minWidth:0}},
           div({style:{fontSize:10,fontWeight:700,color:"var(--mu)",letterSpacing:1.2,textTransform:"uppercase"}},lb),
@@ -12675,8 +12676,8 @@ function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToa
     ),
 
     // ── 5) Günün giderleri (gider ekleme/düzenleme burada — ayrı sayfa yok) ──
-    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, avanslar, setAvanslar, markAvansKirli, personeller,
-      aralikBas:secTarih, aralikBit:secTarih, varsayilanTarih:secTarih, baslik:"💸 Günün Gider & Avansları"}),
+    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, avanslar, setAvanslar, markAvansKirli, personeller, onListeGit,
+      aralikBas:secTarih, aralikBit:secTarih, varsayilanTarih:secTarih, baslik:"💸 Gider / Avans Girişi"}),
     div({style:{height:12}}),
 
     // ── 6) Geçmiş sağlamalar ──
@@ -12719,7 +12720,7 @@ function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToa
 // toplamları, (2) o ay içindeki günlük sağlamaların otomatik toplamı (eksik
 // günler ayrıca uyarılır), (3) isteğe bağlı, ay sonu banka ekstresi ile tek
 // seferde girilen bağımsız bir karşılaştırma.
-function AylikHesapOzeti({tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHesapSaglamaAylik, showToast, gunlukGit, komisyonGiderYaz, giderler, setGiderler, giderKategoriler, setGiderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler}) {
+function AylikHesapOzeti({tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHesapSaglamaAylik, showToast, gunlukGit, onListeGit, komisyonGiderYaz, giderler, setGiderler, giderKategoriler, setGiderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler}) {
   const simdi = new Date();
   const [ay, setAy] = React.useState(simdi.getMonth());
   const [yil, setYil] = React.useState(simdi.getFullYear());
@@ -13456,10 +13457,10 @@ function AylikHesapOzeti({tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHe
     ),
 
     // ── 5) Ayın giderleri (ekleme/düzenleme burada — ayrı sayfa yok) ──
-    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, avanslar, setAvanslar, markAvansKirli, personeller,
+    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, avanslar, setAvanslar, markAvansKirli, personeller, onListeGit,
       aralikBas:ayBasIso, aralikBit:ayBitIso,
       varsayilanTarih:(TODAY()>=ayBasIso && TODAY()<=ayBitIso) ? TODAY() : ayBasIso,
-      baslik:"💸 "+AyEtB+" Gider & Avansları"}),
+      baslik:"💸 Gider / Avans Girişi — "+AyEtB}),
     div({style:{height:12}}),
 
     // ── 6) Personel & ortak hesapları ──
@@ -13569,7 +13570,16 @@ function AylikHesapOzeti({tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHe
                         (p.avansKayitlari||[]).map(a=>
                           div({key:a.id,style:{display:"flex",justifyContent:"space-between",alignItems:"center",gap:6}},
                             div({style:{fontSize:9,color:"var(--di)"}},
-                              "· "+fmtT(a.tarih)+" — "+fmt(toN(a.tutar))+(a.notlar?" ("+a.notlar+")":""))
+                              "· "+fmtT(a.tarih)+" — "+fmt(toN(a.tutar))+(a.notlar?" ("+a.notlar+")":"")),
+                            setAvanslar && btn({type:"button",style:{fontSize:8,fontWeight:700,padding:"1px 5px",
+                              borderRadius:5,border:"1px solid rgba(224,60,60,.35)",background:"transparent",
+                              color:"#e06060",cursor:"pointer",flexShrink:0},
+                              onClick:()=>{
+                                if(!confirm("Bu avans kaydı silinsin mi?\n"+fmtT(a.tarih)+" — "+fmt(toN(a.tutar))))return;
+                                if(markAvansKirli) markAvansKirli();
+                                setAvanslar(prev=>(prev||[]).filter(x=>x.id!==a.id));
+                                showToast&&showToast("Avans silindi");
+                              }},"Sil")
                           )
                         )
                       ),
@@ -18172,7 +18182,7 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
           // Avanslar artık tek yerden verilir: Muhasebe → Günlük/Aylık Hesap Özeti → "+ Avans"
           div({style:{fontSize:11.5,color:"#86868B",background:"rgba(255,159,10,.07)",border:"1px solid rgba(255,159,10,.2)",
             borderRadius:8,padding:"8px 10px",marginBottom:periyotAvanslar.length>0?10:0,lineHeight:1.45}},
-            "Avans vermek, düzeltmek veya silmek için: Muhasebe → Günlük/Aylık Hesap Özeti → ",h("b",null,"+ Avans"),"."),
+            "Yeni avans: Muhasebe → Günlük/Aylık Hesap Özeti → ",h("b",null,"+ Avans"),". Verilen avanslar burada listelenir."),
           // Avans listesi
           periyotAvanslar.length>0&&div(null,
             periyotAvanslar.map(a=>
@@ -18186,7 +18196,14 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
                     a.notlar&&span({style:{fontSize:11,color:"#86868B"}},"· "+a.notlar)
                   )
                 ),
-                div({style:{fontSize:14,fontWeight:700,color:"#FF9F0A",flexShrink:0}},fmt(toN(a.tutar)))
+                div({style:{fontSize:14,fontWeight:700,color:"#FF9F0A",flexShrink:0}},fmt(toN(a.tutar))),
+                btn({style:{background:"transparent",border:"1px solid rgba(255,59,48,.25)",borderRadius:6,
+                  color:"#FF3B30",fontSize:11,fontWeight:600,padding:"3px 8px",cursor:"pointer",flexShrink:0},
+                  onClick:()=>{
+                    if(!confirm("Bu avans kaydı silinsin mi?")) return;
+                    setAvanslar&&setAvanslar(p=>p.filter(x=>x.id!==a.id));
+                    showToast&&showToast("Avans silindi","ba");
+                  }},"Sil")
               )
             ),
             // Avans toplamı
@@ -18252,7 +18269,7 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
 //  • aralikBas/aralikBit verilirse "gömülü" çalışır (Hesap Özeti içinde): yalnızca o gün/ayın giderleri,
 //    sade başlık + "Gider Ekle"; yeni giderin tarihi varsayilanTarih (yoksa aralık başı / bugün).
 //  • Verilmezse eski tam sayfa davranışı (filtreler, özet kartları) aynen sürer.
-function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, aralikBas, aralikBit, varsayilanTarih, baslik, avanslar, setAvanslar, markAvansKirli, personeller}) {
+function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, aralikBas, aralikBit, varsayilanTarih, baslik, avanslar, setAvanslar, markAvansKirli, personeller, onListeGit}) {
   var FONT = "'Inter',-apple-system,BlinkMacSystemFont,system-ui,sans-serif";
   var gomulu = !!(aralikBas && aralikBit);
   var tekGun = gomulu && aralikBas===aralikBit;
@@ -18872,51 +18889,41 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategor
       )
     ),
 
-    // ── EKLE BUTONU (tam sayfa) ──
-    !gomulu&&btn({style:{width:"100%",marginBottom:14,padding:"13px 0",borderRadius:11,border:"none",
-      background:"var(--g)",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:FONT},
-      onClick:yeniGiderAc
-    },"+ Yeni Gider Ekle"),
+    // ── Yeni gider bu sayfadan değil, Hesap Özeti'nden girilir (burası kayıtların listesi) ──
+    !gomulu&&div({style:{fontSize:12,color:"var(--mu)",background:"var(--bg2)",border:"1px dashed var(--br)",borderRadius:10,
+      padding:"9px 12px",marginBottom:12,lineHeight:1.45,fontFamily:FONT}},
+      "Yeni gider: Muhasebe → Günlük/Aylık Hesap Özeti → ",h("b",null,"+ Gider"),". Bu sayfada kayıtları görüp düzenleyebilir veya silebilirsiniz."),
 
-    // ── LİSTE (güne göre gruplu) ──
-    div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14}},
-      // Gömülü başlık: ad + dönem toplamı + Gider Ekle
-      gomulu&&div({style:{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,marginBottom:10}},
+    // ── Hesap Özeti içindeki GİRİŞ alanı: yalnız ekleme düğmeleri + tek satırlık özet ──
+    // (Kayıtlar kendi yerlerinde listelenir: giderler → Muhasebe › Giderler, avanslar → İnsan Kaynakları › personel)
+    gomulu&&div({"data-t":"giris-kart",style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14}},
+      div({style:{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}},
         div({style:{minWidth:0}},
-          div({style:{fontSize:11,fontWeight:700,color:"var(--g)",letterSpacing:1.5,textTransform:"uppercase",fontFamily:FONT}},
-            baslik||"Giderler"),
-          div({style:{fontSize:12,color:"var(--mu)",marginTop:2,fontFamily:FONT}},
+          div({style:{fontSize:11,fontWeight:700,color:"var(--g)",letterSpacing:1.5,textTransform:"uppercase",fontFamily:FONT}},baslik||"Gider Girişi"),
+          div({"data-t":"giris-ozet",style:{fontSize:12,color:"var(--mu)",marginTop:3,fontFamily:FONT}},
             (donemGiderleri.length>0||donemAvanslari.length>0)
               ? h("span",null,
                   donemGiderleri.length>0 && h("span",null,"Gider ",h("b",{style:{color:"#e06060"}},fmt(donemToplam))),
                   donemGiderleri.length>0 && donemAvanslari.length>0 && " · ",
                   donemAvanslari.length>0 && h("span",null,"Avans ",h("b",{style:{color:"#b86e00"}},fmt(donemAvansToplam))))
-              : (avansAktif ? "Henüz gider veya avans yok" : "Henüz gider yok"))
+              : (tekGun ? "Bu gün için kayıt yok" : "Bu ay için kayıt yok"))
         ),
         div({style:{display:"flex",gap:6,flexShrink:0}},
           avansAktif && btn({"data-t":"avans-ekle",style:{padding:"9px 12px",borderRadius:10,border:"1.5px solid #FF9F0A",
             background:"transparent",color:"#b86e00",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:FONT},
-            onClick:avansAc
-          },"+ Avans"),
+            onClick:avansAc},"+ Avans"),
           btn({"data-t":"gider-ekle",style:{padding:"9px 14px",borderRadius:10,border:"none",
             background:"var(--g)",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:FONT},
-            onClick:yeniGiderAc
-          },avansAktif?"+ Gider":"+ Gider Ekle")
+            onClick:yeniGiderAc},"+ Gider")
         )
       ),
-      // Gömülü + birden çok gün: kategori çipleri (dokununca o kategoriye süzer)
-      gomulu&&!tekGun&&donemKatDagilim.length>1&&div({style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:10}},
-        donemKatDagilim.map(function(ent){
-          var secili = filtreKategori===ent[0];
-          return btn({key:ent[0],style:{padding:"4px 9px",borderRadius:20,fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:FONT,
-            border:"1px solid "+(secili?"#e06060":"var(--br)"),background:secili?"rgba(224,96,96,.1)":"var(--bg3)",
-            color:secili?"#c0392b":"var(--tx)"},
-            onClick:function(){setFiltreKategori(secili?"":ent[0]);}},
-            ent[0]+" · "+fmt(ent[1]));
-        }),
-        filtreKategori&&btn({style:{padding:"4px 9px",borderRadius:20,fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:FONT,
-          border:"none",background:"transparent",color:"var(--g)"},onClick:function(){setFiltreKategori("");}},"✕ Tümü")
-      ),
+      onListeGit && h("button",{type:"button","data-t":"liste-git",onClick:onListeGit,
+        style:{marginTop:8,background:"transparent",border:"none",padding:0,color:"var(--g)",fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:FONT}},
+        "Tüm giderleri gör ›")
+    ),
+
+    // ── LİSTE (güne göre gruplu) — yalnız Giderler sayfasında ──
+    !gomulu&&div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14}},
       !gomulu&&div({style:{fontSize:11,fontWeight:700,color:"var(--g)",letterSpacing:1.5,
         textTransform:"uppercase",marginBottom:12,fontFamily:FONT}},
         "GİDER LİSTESİ ("+filtreliGiderler.length+")"),
@@ -19001,31 +19008,7 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategor
               );
             });
           })()
-    ,
-    // ── Dönemin personel avansları (giderlerden ayrı tutulur) ──
-    avansAktif&&donemAvanslari.length>0&&div({"data-t":"avans-liste",style:{marginTop:filtreliGiderler.length>0?12:0}},
-      div({style:{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:6}},
-        div({style:{fontSize:10.5,fontWeight:700,color:"#b86e00",letterSpacing:1.2,textTransform:"uppercase",fontFamily:FONT}},"Personel Avansları"),
-        div({style:{fontSize:12.5,fontWeight:700,color:"#b86e00"}},fmt(donemAvansToplam))
-      ),
-      div({style:{border:"1px solid rgba(255,159,10,.25)",borderRadius:11,background:"rgba(255,159,10,.05)",padding:"2px 12px"}},
-        donemAvanslari.map(function(a,i){
-          return div({key:a.id,"data-t":"avans-satir",style:{display:"flex",alignItems:"center",gap:8,padding:"9px 0",
-            borderTop:i>0?"1px solid rgba(255,159,10,.18)":"none"}},
-            div({style:{flex:1,minWidth:0}},
-              div({style:{fontSize:13,fontWeight:600,color:"var(--tx)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},"👤 "+(a.staffAd||"—")),
-              div({style:{fontSize:11,color:"var(--mu)",marginTop:1}},
-                [tekGun?"":fmtT(a.tarih), a.notlar||"", (a.durum&&a.durum!=="onaylandi")?("durum: "+a.durum):""].filter(Boolean).join(" · ")||"Avans")
-            ),
-            div({style:{fontSize:14,fontWeight:700,color:"#b86e00",flexShrink:0}},fmt(toN(a.tutar))),
-            btn({style:{padding:"4px 9px",borderRadius:7,border:"1px solid var(--br)",background:"var(--bg2)",color:"var(--mu)",
-              fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:FONT,flexShrink:0},onClick:function(){ avansDuzenle(a); }},"✏"),
-            btn({style:{padding:"4px 9px",borderRadius:7,border:"1px solid rgba(255,59,48,.2)",background:"rgba(255,59,48,.06)",color:"#FF3B30",
-              fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:FONT,flexShrink:0},onClick:function(){ avansSil(a); }},"Sil")
-          );
-        })
-      )
-    )
+
     )
   );
 }
@@ -19688,9 +19671,6 @@ function App() {
   const [vergiFull, setVergiFull]     = useState(false);
   const [hesapFull, setHesapFull]     = useState(false);
   const [hesapFullTarih, setHesapFullTarih] = useState("");
-  // Giderler artık Günlük/Aylık Hesap Özeti'nin içinde. Eski oturumdan/yerden "Giderler" sayfası
-  // (muhSek="giderler") açılmaya çalışılırsa Hesap Özeti'ne yönlendir — ayrı gider sayfası yok.
-  useEffect(()=>{ if(asek==="ozet" && muhSek==="giderler"){ setMuhSek(""); setHesapFull(true); } },[asek, muhSek]);
   const [cikisSecenek, setCikisSecenek] = useState(false);
   const [stokGirisForm, setStokGirisForm] = useState(false);
   const [stokGirisUrun, setStokGirisUrun] = useState([]); // [{barkod,adet,alisF}]
@@ -24139,6 +24119,7 @@ if(DB) dbUpsertAyar("tema",tema);
           if(lblMap[muhAlt]) segs.push({label:lblMap[muhAlt]});
         }
       } else if(muhSek==="indirimZam") segs.push({label:"İndirim / Zam"});
+      else if(muhSek==="giderler") segs.push({label:"Giderler"});
       else if(muhSek==="ozet") segs.push({label:"Genel Özet"});
       else if(muhSek==="personelPerformans"){ segs.push({label:"Personel Performansı"}); if(pDetay) segs.push({label:pDetay.ad}); }
       return segs;
@@ -28230,7 +28211,7 @@ if(DB) dbUpsertAyar("tema",tema);
         ),
 
       ),
-      !hesapFull && !vergiFull && div({className:"pg",style:{paddingBottom:asek==="kayitlar"?0:undefined}},
+      !hesapFull && !vergiFull && !(asek==="ozet"&&muhSek==="giderler") && div({className:"pg",style:{paddingBottom:asek==="kayitlar"?0:undefined}},
 
         // ── Yönetici Mesajlar Overlay ──
 
@@ -28409,6 +28390,8 @@ if(DB) dbUpsertAyar("tema",tema);
             ["rgba(220,110,0,.13)","🏷️","Ürün Muhasebesi","urun",null],
             // İndirim/Zam — fiyat etiketi → yeşil
             ["rgba(40,180,80,.13)","🔖","İndirim / Zam",null,()=>{setAsek("ozet");setMuhSek("indirimZam");setMuhAlt("");setMuhAltAcik("");}],
+            // Giderler — kayıtların listesi (yeni gider Hesap Özeti'nden girilir) → kırmızı
+            ["rgba(220,50,50,.13)","💳","Giderler",null,()=>{setAsek("ozet");setMuhSek("giderler");setMuhAlt("");setMuhAltAcik("");}],
             // Vergi — resmi/devlet → lacivert
             ["rgba(20,60,160,.13)","🏛️","Vergi Muhasebesi",null,()=>{setAsek("ozet");setVergiFull(true);setMuhSek("");setMuhAlt("");setMuhAltAcik("");}],
             // Personel Performansı — ciro/hizmet/maaş bir arada → mor
@@ -33015,6 +32998,7 @@ if(DB) dbUpsertAyar("tema",tema);
         h(HesapOzetiModul,{tumK, bankalar, hesapSaglama, setHesapSaglama, showToast, bankaKom, komisyonGiderYaz,
           hesapSaglamaAylik, setHesapSaglamaAylik, giderler, setGiderler, giderKategoriler, setGiderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler,
           defaultTarih: hesapFullTarih||"",
+          onListeGit: ()=>{ setHesapFull(false); setAsek("ozet"); setMuhSek("giderler"); setMuhAlt(""); setMuhAltAcik(""); },
           onIncele: ({ad, tarih, id}) => {
             // Kayıtlar paneli filtrelerini doldur
             setKayitPanelPersonel(id||ad);
@@ -33053,6 +33037,12 @@ if(DB) dbUpsertAyar("tema",tema);
             setDonusKonum({asek:"", panelAdim:"ana", panelAltSek:"", kayitlarAlt:"", hesapFull:true, hesapTarih:tarih});
           }
         })
+      )
+    ),
+
+    asek==="ozet"&&muhSek==="giderler"&&div({style:{background:"var(--bg)",paddingTop:16}},
+      div({style:{padding:"0 14px 80px",maxWidth:860,margin:"0 auto"}},
+        h(GiderlerModul,{giderler,setGiderler,giderKategoriler,setGiderKategoriler,showToast,bankalar})
       )
     ),
 
