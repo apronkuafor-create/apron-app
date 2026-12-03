@@ -12675,8 +12675,8 @@ function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToa
     ),
 
     // ── 5) Günün giderleri (gider ekleme/düzenleme burada — ayrı sayfa yok) ──
-    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar,
-      aralikBas:secTarih, aralikBit:secTarih, varsayilanTarih:secTarih, baslik:"💸 Günün Giderleri"}),
+    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, avanslar, setAvanslar, markAvansKirli, personeller,
+      aralikBas:secTarih, aralikBit:secTarih, varsayilanTarih:secTarih, baslik:"💸 Günün Gider & Avansları"}),
     div({style:{height:12}}),
 
     // ── 6) Geçmiş sağlamalar ──
@@ -13456,10 +13456,10 @@ function AylikHesapOzeti({tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHe
     ),
 
     // ── 5) Ayın giderleri (ekleme/düzenleme burada — ayrı sayfa yok) ──
-    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar,
+    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, avanslar, setAvanslar, markAvansKirli, personeller,
       aralikBas:ayBasIso, aralikBit:ayBitIso,
       varsayilanTarih:(TODAY()>=ayBasIso && TODAY()<=ayBitIso) ? TODAY() : ayBasIso,
-      baslik:"💸 "+AyEtB+" Giderleri"}),
+      baslik:"💸 "+AyEtB+" Gider & Avansları"}),
     div({style:{height:12}}),
 
     // ── 6) Personel & ortak hesapları ──
@@ -13569,16 +13569,7 @@ function AylikHesapOzeti({tumK, bankalar, hesapSaglama, hesapSaglamaAylik, setHe
                         (p.avansKayitlari||[]).map(a=>
                           div({key:a.id,style:{display:"flex",justifyContent:"space-between",alignItems:"center",gap:6}},
                             div({style:{fontSize:9,color:"var(--di)"}},
-                              "· "+fmtT(a.tarih)+" — "+fmt(toN(a.tutar))+(a.notlar?" ("+a.notlar+")":"")),
-                            setAvanslar && btn({type:"button",style:{fontSize:8,fontWeight:700,padding:"1px 5px",
-                              borderRadius:5,border:"1px solid rgba(224,60,60,.35)",background:"transparent",
-                              color:"#e06060",cursor:"pointer",flexShrink:0},
-                              onClick:()=>{
-                                if(!confirm("Bu avans kaydı silinsin mi?\n"+fmtT(a.tarih)+" — "+fmt(toN(a.tutar))))return;
-                                if(markAvansKirli) markAvansKirli();
-                                setAvanslar(prev=>(prev||[]).filter(x=>x.id!==a.id));
-                                showToast&&showToast("Avans silindi");
-                              }},"Sil")
+                              "· "+fmtT(a.tarih)+" — "+fmt(toN(a.tutar))+(a.notlar?" ("+a.notlar+")":""))
                           )
                         )
                       ),
@@ -18178,45 +18169,10 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
             div({style:{fontSize:11,color:"#86868B"}},
               periyotAvanslar.length+" kayıt · "+periyotEt)
           ),
-          // Yeni avans giriş formu
-          div({style:{display:"grid",gridTemplateColumns:"110px 1fr 90px",gap:6,marginBottom:8}},
-            h("input",{type:"date",className:"fi",style:{margin:0,fontSize:12.5,padding:"8px 9px"},
-              value:yeniAvansForm.tarih||"",
-              onChange:e=>setYeniAvansForm(p=>({...p,tarih:e.target.value}))}),
-            inp({className:"fi",placeholder:"Not (opsiyonel)",style:{margin:0,fontSize:12.5,padding:"8px 9px"},
-              value:yeniAvansForm.not||"",
-              onChange:e=>setYeniAvansForm(p=>({...p,not:e.target.value}))}),
-            inp({className:"fi",type:"number",tutar:true,inputMode:"decimal",placeholder:"Tutar",
-              style:{margin:0,fontSize:12.5,padding:"8px 9px",textAlign:"right",fontWeight:700,color:"#FF9F0A"},
-              value:yeniAvansForm.tutar||"",
-              onChange:e=>setYeniAvansForm(p=>({...p,tutar:e.target.value}))})
-          ),
-          btn({style:{width:"100%",padding:"9px 0",borderRadius:9,border:"none",
-            background:(yeniAvansForm.tarih&&toN(yeniAvansForm.tutar)>0)?"#FF9F0A":"rgba(0,0,0,.08)",
-            color:(yeniAvansForm.tarih&&toN(yeniAvansForm.tutar)>0)?"#fff":"#86868B",
-            fontSize:12.5,fontWeight:700,cursor:(yeniAvansForm.tarih&&toN(yeniAvansForm.tutar)>0)?"pointer":"not-allowed",
-            marginBottom:periyotAvanslar.length>0?10:0},
-            disabled:!(yeniAvansForm.tarih&&toN(yeniAvansForm.tutar)>0),
-            onClick:()=>{
-              if(!yeniAvansForm.tarih){showToast&&showToast("Tarih seçin","uy");return;}
-              const t = toN(yeniAvansForm.tutar);
-              if(t<=0){showToast&&showToast("Geçerli tutar girin","uy");return;}
-              const yeni = {
-                id: Date.now()+"-"+Math.random().toString(36).slice(2,8),
-                staffId: personel.id,
-                staffAd: personel.ad,
-                tutar: t,
-                tarih: yeniAvansForm.tarih,
-                notlar: (yeniAvansForm.not||"").trim(),
-                durum: "onaylandi",
-                odendi: true,
-                odendiTarih: TODAY()
-              };
-              setAvanslar&&setAvanslar(p=>[yeni, ...(p||[])]);
-              setYeniAvansForm({tarih:TODAY(), tutar:"", not:""});
-              showToast&&showToast("Avans işlendi","ba");
-            }},
-            "+ Avans Ekle"),
+          // Avanslar artık tek yerden verilir: Muhasebe → Günlük/Aylık Hesap Özeti → "+ Avans"
+          div({style:{fontSize:11.5,color:"#86868B",background:"rgba(255,159,10,.07)",border:"1px solid rgba(255,159,10,.2)",
+            borderRadius:8,padding:"8px 10px",marginBottom:periyotAvanslar.length>0?10:0,lineHeight:1.45}},
+            "Avans vermek, düzeltmek veya silmek için: Muhasebe → Günlük/Aylık Hesap Özeti → ",h("b",null,"+ Avans"),"."),
           // Avans listesi
           periyotAvanslar.length>0&&div(null,
             periyotAvanslar.map(a=>
@@ -18230,14 +18186,7 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
                     a.notlar&&span({style:{fontSize:11,color:"#86868B"}},"· "+a.notlar)
                   )
                 ),
-                div({style:{fontSize:14,fontWeight:700,color:"#FF9F0A",flexShrink:0}},fmt(toN(a.tutar))),
-                btn({style:{background:"transparent",border:"1px solid rgba(255,59,48,.25)",borderRadius:6,
-                  color:"#FF3B30",fontSize:11,fontWeight:600,padding:"3px 8px",cursor:"pointer",flexShrink:0},
-                  onClick:()=>{
-                    if(!confirm("Bu avans kaydı silinsin mi?")) return;
-                    setAvanslar&&setAvanslar(p=>p.filter(x=>x.id!==a.id));
-                    showToast&&showToast("Avans silindi","ba");
-                  }},"Sil")
+                div({style:{fontSize:14,fontWeight:700,color:"#FF9F0A",flexShrink:0}},fmt(toN(a.tutar)))
               )
             ),
             // Avans toplamı
@@ -18303,7 +18252,7 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
 //  • aralikBas/aralikBit verilirse "gömülü" çalışır (Hesap Özeti içinde): yalnızca o gün/ayın giderleri,
 //    sade başlık + "Gider Ekle"; yeni giderin tarihi varsayilanTarih (yoksa aralık başı / bugün).
 //  • Verilmezse eski tam sayfa davranışı (filtreler, özet kartları) aynen sürer.
-function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, aralikBas, aralikBit, varsayilanTarih, baslik}) {
+function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategoriler, showToast, bankalar, aralikBas, aralikBit, varsayilanTarih, baslik, avanslar, setAvanslar, markAvansKirli, personeller}) {
   var FONT = "'Inter',-apple-system,BlinkMacSystemFont,system-ui,sans-serif";
   var gomulu = !!(aralikBas && aralikBit);
   var tekGun = gomulu && aralikBas===aralikBit;
@@ -18567,6 +18516,62 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategor
   };
 
   var tarihEtiket = function(t){ try{ return new Date(t+"T12:00:00").toLocaleDateString("tr-TR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}); }catch(e){ return t; } };
+
+  // ── PERSONEL AVANSLARI (Hesap Özeti içinden verilir) ──
+  // Avans gider DEĞİLDİR: "avanslar" listesine yazılır; personelin hakedişinden düşülür (Hakediş, Maaş,
+  // Aylık Hesap Özeti ve personelin kendi panelindeki avans bölümü bu listeyi okur). Kayıt biçimi
+  // İnsan Kaynakları'ndaki eski avans girişiyle birebir aynıdır.
+  var avansAktif = gomulu && !!setAvanslar;
+  var avansYaz = function(u){ if(markAvansKirli) markAvansKirli(); setAvanslar(u); };
+  var [avansForm, setAvansForm] = React.useState(null);
+  var [avansTarihDegistir, setAvansTarihDegistir] = React.useState(false);
+  var avansPersonelleri = React.useMemo(function(){
+    return (personeller||[]).filter(function(p){ return p && p.aktif!==false && p.rol!=="yonetici"; })
+      .slice().sort(function(a,b){ return String(a.ad||"").localeCompare(String(b.ad||""),"tr"); });
+  }, [personeller]);
+  var donemAvanslari = React.useMemo(function(){
+    if(!avansAktif) return [];
+    return (avanslar||[]).filter(function(a){ return a && a.tarih && a.tarih>=aralikBas && a.tarih<=aralikBit; })
+      .slice().sort(function(a,b){ return String(b.tarih).localeCompare(String(a.tarih)); });
+  }, [avanslar, avansAktif, aralikBas, aralikBit]);
+  var donemAvansToplam = donemAvanslari.reduce(function(s,a){ return s+toN(a.tutar); },0);
+  var sonAvans = function(staffId){
+    var l=(avanslar||[]).filter(function(a){ return String(a.staffId)===String(staffId); })
+      .sort(function(a,b){ return String(b.tarih).localeCompare(String(a.tarih)); });
+    return l[0]||null;
+  };
+  var avansAc = function(){
+    setAvansTarihDegistir(false);
+    setAvansForm({tarih: varsayilanTarih||aralikBas||bugun, staffId:"", tutar:"", not:"", notAcik:false});
+  };
+  var avansDuzenle = function(a){
+    setAvansTarihDegistir(false);
+    setAvansForm({_editId:a.id, tarih:a.tarih, staffId:a.staffId, tutar:a.tutar, not:a.notlar||"", notAcik:!!a.notlar});
+  };
+  var avansKaydet = function(){
+    var f = avansForm; if(!f) return;
+    var p = (personeller||[]).find(function(x){ return String(x.id)===String(f.staffId); });
+    if(!p){ showToast("Personel seçin","uy"); return; }
+    var t = toN(f.tutar);
+    if(t<=0){ showToast("Tutar girin","uy"); return; }
+    var ortak = {staffId:p.id, staffAd:p.ad, tutar:t, tarih:f.tarih, notlar:String(f.not||"").trim()};
+    if(f._editId){
+      avansYaz(function(l){ return (l||[]).map(function(a){ return a.id===f._editId ? Object.assign({},a,ortak) : a; }); });
+      showToast("Avans güncellendi","ba");
+    } else {
+      var yeni = Object.assign({id: Date.now()+"-"+Math.random().toString(36).slice(2,8)}, ortak,
+        {durum:"onaylandi", odendi:true, odendiTarih:TODAY()});
+      avansYaz(function(l){ return [yeni].concat(l||[]); });
+      showToast(p.ad+" — "+fmt(t)+" avans işlendi","ba");
+    }
+    setAvansForm(null);
+  };
+  var avansSil = function(a){
+    if(!confirm("Bu avans silinsin mi?\n"+(a.staffAd||"")+" — "+fmt(toN(a.tutar))+" ("+fmtT(a.tarih)+")")) return;
+    avansYaz(function(l){ return (l||[]).filter(function(x){ return x.id!==a.id; }); });
+    showToast("Avans silindi","ba");
+  };
+
   return div({style:{padding:"4px 0",fontFamily:FONT}},
 
     // ── FORM MODAL ──
@@ -18735,6 +18740,78 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategor
     )
     ,document.body),
 
+    // ── AVANS FORMU ──
+    avansAktif&&avansForm&&ReactDOM.createPortal(
+      div({style:{position:"fixed",top:0,left:0,right:0,bottom:0,background:"rgba(0,0,0,.55)",zIndex:99999,
+        display:"flex",alignItems:"center",justifyContent:"center",padding:"16px",boxSizing:"border-box"},
+        onMouseDown:function(e){ if(e.target===e.currentTarget) setAvansForm(null); }},
+        div({"data-t":"avans-form",style:{background:"var(--bg2)",borderRadius:18,width:"100%",maxWidth:420,
+          boxShadow:"0 24px 64px rgba(0,0,0,.28)",fontFamily:FONT,display:"flex",flexDirection:"column",
+          maxHeight:"calc(100vh - 32px)",overflow:"hidden"}},
+          div({style:{padding:"18px 20px 12px",flexShrink:0,borderBottom:"1px solid var(--br)"}},
+            div({style:{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}},
+              div({style:{fontSize:17,fontWeight:700,color:"var(--tx)"}}, avansForm._editId ? "Avansı Düzenle" : "Personel Avansı"),
+              h("button",{type:"button","aria-label":"Kapat",onClick:function(){ setAvansForm(null); },
+                style:{background:"var(--bg3)",border:"none",width:30,height:30,borderRadius:15,color:"var(--mu)",fontSize:14,cursor:"pointer"}},"✕")
+            ),
+            div({style:{display:"flex",alignItems:"center",gap:8,marginTop:4,flexWrap:"wrap"}},
+              avansTarihDegistir
+                ? h("input",{type:"date",className:"fi","data-t":"avans-tarih",autoFocus:true,
+                    min:avansForm._editId?undefined:aralikBas, max:avansForm._editId?undefined:aralikBit, value:avansForm.tarih||"",
+                    style:{margin:0,padding:"5px 8px",fontSize:14,width:"auto"},
+                    onChange:function(e){ var v=e.target.value; if(v) setAvansForm(function(p){return Object.assign({},p,{tarih:v});}); },
+                    onBlur:function(){ setAvansTarihDegistir(false); }})
+                : div({"data-t":"avans-tarih-etiket",style:{fontSize:12.5,color:"var(--mu)",textTransform:"capitalize"}},"📅 "+tarihEtiket(avansForm.tarih)),
+              (!tekGun || !!avansForm._editId) && !avansTarihDegistir && h("button",{type:"button",onClick:function(){ setAvansTarihDegistir(true); },
+                style:{background:"transparent",border:"none",color:"var(--g)",fontSize:12,fontWeight:600,cursor:"pointer",padding:0,fontFamily:FONT}},"Değiştir")
+            )
+          ),
+          div({style:{overflowY:"auto",flex:1,padding:"14px 20px 8px"}},
+            lbl({className:"fl",style:{fontFamily:FONT}},"Kime?"),
+            avansPersonelleri.length===0
+              ? div({style:{fontSize:12.5,color:"#b86e00",marginBottom:12}},"Aktif personel yok.")
+              : div({style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:12}},
+                  avansPersonelleri.map(function(p){
+                    var s = String(avansForm.staffId)===String(p.id);
+                    return h("button",{type:"button",key:p.id,"data-t":"avans-kisi",
+                      onClick:function(){ setAvansForm(function(f){ return Object.assign({},f,{staffId:p.id}); }); },
+                      style:{padding:"8px 12px",borderRadius:20,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:FONT,
+                        border:"1.5px solid "+(s?"#FF9F0A":"var(--br)"),background:s?"rgba(255,159,10,.12)":"var(--bg2)",color:s?"#b86e00":"var(--tx)"}},
+                      "👤 "+p.ad);
+                  })),
+            lbl({className:"fl",style:{fontFamily:FONT}},"Tutar (₺)"),
+            inp({className:"fi","data-t":"avans-tutar",type:"number",tutar:true,inputMode:"decimal",placeholder:"0",value:avansForm.tutar||"",
+              style:{fontFamily:FONT,fontSize:18,fontWeight:700,color:"#b86e00"},
+              onChange:function(e){ var v=e.target.value; setAvansForm(function(f){ return Object.assign({},f,{tutar:v}); }); },
+              onKeyDown:function(e){ if(e.key==="Enter"){ e.preventDefault(); avansKaydet(); } }}),
+            (function(){
+              if(!avansForm.staffId) return null;
+              var sa = sonAvans(avansForm.staffId);
+              if(!sa || (avansForm._editId && sa.id===avansForm._editId)) return null;
+              return div({style:{fontSize:11.5,color:"var(--mu)",marginTop:6}},
+                "Son avansı: "+fmt(toN(sa.tutar))+" · "+fmtT(sa.tarih));
+            })(),
+            div({style:{marginTop:10}},
+              (avansForm.notAcik || avansForm.not)
+                ? inp({className:"fi","data-t":"avans-not",placeholder:"Not (opsiyonel)",value:avansForm.not||"",autoFocus:!avansForm.not&&avansForm.notAcik,
+                    style:{fontFamily:FONT},onChange:function(e){ var v=e.target.value; setAvansForm(function(f){ return Object.assign({},f,{not:v}); }); }})
+                : h("button",{type:"button",onClick:function(){ setAvansForm(function(f){ return Object.assign({},f,{notAcik:true}); }); },
+                    style:{background:"transparent",border:"none",color:"var(--mu)",fontSize:12,fontWeight:600,cursor:"pointer",padding:"2px 0",fontFamily:FONT}},"+ Not ekle")
+            ),
+            div({style:{fontSize:11,color:"var(--di)",marginTop:12,lineHeight:1.5}},
+              "Avans gider sayılmaz; personelin hakedişinden düşülür ve kendi panelinde de görünür.")
+          ),
+          div({style:{padding:"12px 20px 18px",flexShrink:0,borderTop:"1px solid var(--br)",display:"flex",gap:10}},
+            btn({style:{flex:1,padding:"12px 0",borderRadius:10,border:"1px solid var(--br)",background:"var(--bg3)",color:"var(--mu)",
+              fontSize:14,fontWeight:600,cursor:"pointer",fontFamily:FONT},onClick:function(){ setAvansForm(null); }},"İptal"),
+            btn({"data-t":"avans-kaydet",style:{flex:2,padding:"12px 0",borderRadius:10,border:"none",background:"#FF9F0A",color:"#fff",
+              fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:FONT},onClick:avansKaydet},
+              avansForm._editId ? "Güncelle" : "Avansı Kaydet")
+          )
+        )
+      )
+    ,document.body),
+
     // ── ÖZET KARTLARI (yalnız tam sayfa modunda) ──
     !gomulu&&div({style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}},
       div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:"12px 10px",textAlign:"center"}},
@@ -18809,14 +18886,23 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategor
           div({style:{fontSize:11,fontWeight:700,color:"var(--g)",letterSpacing:1.5,textTransform:"uppercase",fontFamily:FONT}},
             baslik||"Giderler"),
           div({style:{fontSize:12,color:"var(--mu)",marginTop:2,fontFamily:FONT}},
-            donemGiderleri.length>0
-              ? h("span",null,donemGiderleri.length+" kayıt · ",h("b",{style:{color:"#e06060"}},fmt(donemToplam)))
-              : "Henüz gider yok")
+            (donemGiderleri.length>0||donemAvanslari.length>0)
+              ? h("span",null,
+                  donemGiderleri.length>0 && h("span",null,"Gider ",h("b",{style:{color:"#e06060"}},fmt(donemToplam))),
+                  donemGiderleri.length>0 && donemAvanslari.length>0 && " · ",
+                  donemAvanslari.length>0 && h("span",null,"Avans ",h("b",{style:{color:"#b86e00"}},fmt(donemAvansToplam))))
+              : (avansAktif ? "Henüz gider veya avans yok" : "Henüz gider yok"))
         ),
-        btn({"data-t":"gider-ekle",style:{flexShrink:0,padding:"9px 14px",borderRadius:10,border:"none",
-          background:"var(--g)",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:FONT},
-          onClick:yeniGiderAc
-        },"+ Gider Ekle")
+        div({style:{display:"flex",gap:6,flexShrink:0}},
+          avansAktif && btn({"data-t":"avans-ekle",style:{padding:"9px 12px",borderRadius:10,border:"1.5px solid #FF9F0A",
+            background:"transparent",color:"#b86e00",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:FONT},
+            onClick:avansAc
+          },"+ Avans"),
+          btn({"data-t":"gider-ekle",style:{padding:"9px 14px",borderRadius:10,border:"none",
+            background:"var(--g)",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:FONT},
+            onClick:yeniGiderAc
+          },avansAktif?"+ Gider":"+ Gider Ekle")
+        )
       ),
       // Gömülü + birden çok gün: kategori çipleri (dokununca o kategoriye süzer)
       gomulu&&!tekGun&&donemKatDagilim.length>1&&div({style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:10}},
@@ -18915,6 +19001,31 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, setGiderKategor
               );
             });
           })()
+    ,
+    // ── Dönemin personel avansları (giderlerden ayrı tutulur) ──
+    avansAktif&&donemAvanslari.length>0&&div({"data-t":"avans-liste",style:{marginTop:filtreliGiderler.length>0?12:0}},
+      div({style:{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:6}},
+        div({style:{fontSize:10.5,fontWeight:700,color:"#b86e00",letterSpacing:1.2,textTransform:"uppercase",fontFamily:FONT}},"Personel Avansları"),
+        div({style:{fontSize:12.5,fontWeight:700,color:"#b86e00"}},fmt(donemAvansToplam))
+      ),
+      div({style:{border:"1px solid rgba(255,159,10,.25)",borderRadius:11,background:"rgba(255,159,10,.05)",padding:"2px 12px"}},
+        donemAvanslari.map(function(a,i){
+          return div({key:a.id,"data-t":"avans-satir",style:{display:"flex",alignItems:"center",gap:8,padding:"9px 0",
+            borderTop:i>0?"1px solid rgba(255,159,10,.18)":"none"}},
+            div({style:{flex:1,minWidth:0}},
+              div({style:{fontSize:13,fontWeight:600,color:"var(--tx)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},"👤 "+(a.staffAd||"—")),
+              div({style:{fontSize:11,color:"var(--mu)",marginTop:1}},
+                [tekGun?"":fmtT(a.tarih), a.notlar||"", (a.durum&&a.durum!=="onaylandi")?("durum: "+a.durum):""].filter(Boolean).join(" · ")||"Avans")
+            ),
+            div({style:{fontSize:14,fontWeight:700,color:"#b86e00",flexShrink:0}},fmt(toN(a.tutar))),
+            btn({style:{padding:"4px 9px",borderRadius:7,border:"1px solid var(--br)",background:"var(--bg2)",color:"var(--mu)",
+              fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:FONT,flexShrink:0},onClick:function(){ avansDuzenle(a); }},"✏"),
+            btn({style:{padding:"4px 9px",borderRadius:7,border:"1px solid rgba(255,59,48,.2)",background:"rgba(255,59,48,.06)",color:"#FF3B30",
+              fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:FONT,flexShrink:0},onClick:function(){ avansSil(a); }},"Sil")
+          );
+        })
+      )
+    )
     )
   );
 }
