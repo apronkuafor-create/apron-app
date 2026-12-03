@@ -12392,7 +12392,7 @@ function bankaGunKomisyonFn(bankAd, donemler, tarih, komGirisBank){
 }
 
 // ── HESAP ÖZETİ MODÜLÜ ─────────────────────────────────────────────────────
-function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToast, bankaKom, komisyonGiderYaz, onIncele, defaultTarih, hesapSaglamaAylik, setHesapSaglamaAylik, giderler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler}) {
+function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToast, bankaKom, komisyonGiderYaz, onIncele, defaultTarih, hesapSaglamaAylik, setHesapSaglamaAylik, giderler, setGiderler, giderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler}) {
   const genelToplamBolumStili = {};
   const [modTab, setModTab] = React.useState("gunluk"); // "gunluk" | "aylik"
   const [secTarih, setSecTarih] = React.useState(defaultTarih||TODAY());
@@ -12539,6 +12539,9 @@ function HesapOzetiModul({tumK, bankalar, hesapSaglama, setHesapSaglama, showToa
       gunKayitlar.length === 0 && div({style:{fontSize:13,color:"var(--mu)",marginTop:8,textAlign:"center"}},
         "Bu tarihte kayıt bulunamadı")
     ),
+
+    // Günlük gider girişi — seçili güne yazılır, Muhasebe › Giderler'de listelenir
+    setGiderler && h(GiderlerModul,{giderler, setGiderler, giderKategoriler, showToast, bankalar, sabitTarih:secTarih}),
 
     gunKayitlar.length > 0 && div(null,
 
@@ -18336,7 +18339,9 @@ function PersonelMaasGorunum({personel, tumK, onChange, showToast, tumPersonelle
 // ── GİDERLER MODÜLÜ (yeniden yazıldı) ──────────────────────────────────────
 // Tek tip gider (KDV ayrımı yok), Ayarlar→Listeler→Gider Listesi'nden beslenir,
 // Supabase retry kuyruğuyla senkronize olur.
-function GiderlerModul({giderler, setGiderler, giderKategoriler, showToast, bankalar}) {
+// sabitTarih verilirse (Günlük Hesap Özeti'nden giriş): yalnız "+ Gider Ekle" düğmesi ve form gösterilir;
+// tarih alanı yoktur, gider o güne yazılır. Kayıt aynı "giderler" listesine gider → Muhasebe › Giderler'de görünür.
+function GiderlerModul({giderler, setGiderler, giderKategoriler, showToast, bankalar, sabitTarih}) {
   var FONT = "'Inter',-apple-system,BlinkMacSystemFont,system-ui,sans-serif";
   // Tüm kategoriler (kdvli + kdvsiz birleştirilmiş — tek liste)
   var tumKatlar = React.useMemo(function(){
@@ -18644,7 +18649,10 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, showToast, bank
         ] : [
 
         // ── YENİ: bir günün birden fazla kalemi tek kartta ──
-        div({key:"n1",style:{marginBottom:12}},
+        sabitTarih
+          ? div({key:"n1",style:{marginBottom:12,fontSize:13,color:"var(--mu)",fontFamily:FONT}},
+              "📅 "+new Date(sabitTarih+"T12:00:00").toLocaleDateString("tr-TR",{day:"numeric",month:"long",year:"numeric",weekday:"long"}))
+          : div({key:"n1",style:{marginBottom:12}},
           lbl({className:"fl",style:{fontFamily:FONT}},"Tarih *"),
           h("input",{className:"fi",type:"date",value:yeniGider.tarih||"",
             style:{fontFamily:FONT,width:"100%"},
@@ -18734,8 +18742,18 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, showToast, bank
     )
     ,document.body),
 
+    // ── Günlük Hesap Özeti'nden giriş: yalnız ekleme düğmesi ──
+    sabitTarih&&div({"data-t":"gunluk-gider-giris",style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,
+      padding:14,marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}},
+      div({style:{fontSize:12,color:"var(--g)",letterSpacing:2,textTransform:"uppercase"}},"💸 Günlük Gider Girişi"),
+      btn({"data-t":"gunluk-gider-ekle",style:{flexShrink:0,padding:"10px 16px",borderRadius:10,border:"none",
+        background:"var(--g)",color:"#fff",fontSize:13.5,fontWeight:700,cursor:"pointer",fontFamily:FONT},
+        onClick:function(){setYeniGider({tarih:sabitTarih,kalemler:[{_kalemId:uid(),kategori:"",tutar:"",aciklama:"",odemeler:[]}]});}
+      },"+ Gider Ekle")
+    ),
+
     // ── ÖZET KARTLARI ──
-    div({style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}},
+    !sabitTarih&&div({style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}},
       div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:"12px 10px",textAlign:"center"}},
         div({style:{fontSize:10,color:"var(--mu)",fontWeight:700,letterSpacing:1.5,textTransform:"uppercase",marginBottom:4}},"TOPLAM GİDER"),
         div({style:{fontSize:20,fontWeight:800,color:"#e06060",fontFamily:"'Inter',sans-serif"}},fmt(toplamTutar)),
@@ -18754,7 +18772,7 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, showToast, bank
     ),
 
     // ── FİLTRE ──
-    div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14,marginBottom:12}},
+    !sabitTarih&&div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14,marginBottom:12}},
       div({style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10}},
         btn({style:{padding:"9px 0",borderRadius:9,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:FONT,
           border:"1.5px solid "+(filtreMode==="ay"?"var(--g)":"var(--br)"),
@@ -18795,13 +18813,13 @@ function GiderlerModul({giderler, setGiderler, giderKategoriler, showToast, bank
     ),
 
     // ── EKLE BUTONU ──
-    btn({style:{width:"100%",marginBottom:14,padding:"13px 0",borderRadius:11,border:"none",
+    !sabitTarih&&btn({style:{width:"100%",marginBottom:14,padding:"13px 0",borderRadius:11,border:"none",
       background:"var(--g)",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:FONT},
       onClick:function(){setYeniGider({tarih:bugun,kalemler:[{_kalemId:uid(),kategori:"",tutar:"",aciklama:"",odemeler:[]}]});}
     },"+ Yeni Gider Ekle"),
 
     // ── LİSTE (güne göre gruplu) ──
-    div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14}},
+    !sabitTarih&&div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:12,padding:14}},
       div({style:{fontSize:11,fontWeight:700,color:"var(--g)",letterSpacing:1.5,
         textTransform:"uppercase",marginBottom:12,fontFamily:FONT}},
         "GİDER LİSTESİ ("+filtreliGiderler.length+")"),
@@ -32868,7 +32886,7 @@ if(DB) dbUpsertAyar("tema",tema);
     hesapFull&&div({style:{background:"var(--bg)",paddingTop:16}},
       div({style:{padding:"0 14px 80px"}},
         h(HesapOzetiModul,{tumK, bankalar, hesapSaglama, setHesapSaglama, showToast, bankaKom, komisyonGiderYaz,
-          hesapSaglamaAylik, setHesapSaglamaAylik, giderler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler,
+          hesapSaglamaAylik, setHesapSaglamaAylik, giderler, setGiderler, giderKategoriler, personeller, avanslar, setAvanslar, markAvansKirli, ibanBildirimler,
           defaultTarih: hesapFullTarih||"",
           onIncele: ({ad, tarih, id}) => {
             // Kayıtlar paneli filtrelerini doldur
