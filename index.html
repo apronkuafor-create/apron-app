@@ -14314,7 +14314,13 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
   };
 
   const temizTelefonRakam = v => String(v||"").replace(/\D/g,"");
+  // Geçerli telefon: 0532…, 532…, +90 532…, 90532… — hepsi kabul (başında 0/90 olmadan 10 haneli numaralar dahil)
+  const telefonGecerli = v => { const r=temizTelefonRakam(v).replace(/^90(?=\d{10}$)/,"").replace(/^0(?=\d{10}$)/,""); return r.length===10; };
   const personelMusteriDB = (musteriDB||[]).filter(m => String(m.sahipId||"") === String(aktifKullanici?.id||""));
+  // Ad yazılıp öneriden seçilmezse: kendi müşterilerinden TEK ve tam eşleşen varsa kayıtlı telefonu getir (manikürist hariç — telefon gizli)
+  const [telOtoNot, setTelOtoNot] = useState(false);
+  const formKayitliTel = (ad) => (_isManikurist || farkliSahipSahipBilgi || farkliSahipGercekTel) ? "" :
+    kayitliTelBul(ad, aktifKullanici?.id, musteriDB, gecmisKayitlar);
   const musteriSistemdeVar = () => {
     // Kritik kontrol: isim veya telefon sistemde varsa tekrar müşteri kaydı işaretlenemez.
     const ad = normText(musteri);
@@ -14756,6 +14762,8 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
       return {...u, onSiparis: sip>0, siparisAdet: sip};
     });
     // Hatırlatma oluştur
+    // Telefon boşsa (ad öneriden seçilmeden yazıldıysa) kendi müşterilerinden tek ve tam eşleşen kayıtlı numarayı kullan
+    const telSon = tel || farkliSahipGercekTel || formKayitliTel(musteri);
     if(hatirlatmaSec && setHatirlatmalar) {
       const gunSayisi = Math.max(1, parseInt(hatirlatmaGun)||20);
       const gonTarih = new Date();
@@ -14776,7 +14784,7 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
       const yeniHat = {
         id:hatId,
         musteriAd:musteri,
-        tel:tel||farkliSahipGercekTel,
+        tel:telSon,
         staffId:hatStaffId,
         staffAd:hatStaffAd,
         olusturmaTarihi:TODAY(),
@@ -14787,6 +14795,13 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
         mesaj:hatSelamBaslik(musteri)+"\n\nSon saç kesiminizi "+fmtT(formTarih||TODAY())+" tarihinde yapmıştık. Üzerinden "+mesajGunSayisi+" gün geçti. Saç kesimi zamanınızın geldiğini hatırlatmak isteriz.\n\n*APRON BUSINESS*",
         olusturma:Date.now()
       };
+      // Yeni hatırlatmada telefon yoksa, aynı müşterinin (aynı personelin) eski hatırlatmasındaki numara taşınır —
+      // eski hatırlatma silinip yerine bu konduğu için aksi halde "Telefon numarası yok" görünürdü.
+      if(!yeniHat.tel){
+        const eskiTelli=(hatirlatmalar||[]).filter(h=>h && h.tel && String(h.staffId||"")===String(hatStaffId) && normText(h.musteriAd)===normText(musteri));
+        const telSet=new Set(eskiTelli.map(h=>String(h.tel).replace(/\D/g,"").slice(-10)));
+        if(telSet.size===1) yeniHat.tel=eskiTelli[eskiTelli.length-1].tel;
+      }
       setHatirlatmalar(p=>{
         // Aynı müşterinin gönderilmemiş eski hatırlatmasını buluttan da temizle (mükerrer engelleme)
         p.filter(h=>normText(h.musteriAd)===normText(musteri) && !h.gonderildi && h.id!==hatId).forEach(h=>dbSil("hatirlatmalar",h.id));
@@ -14795,7 +14810,7 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
       });
       dbUpsert("hatirlatmalar", yeniHat, "isletme_id,id"); // ☁ buluta kalıcı yaz
     }
-    onKaydet({id:ilk?.id,musteri,tel:tel||farkliSahipGercekTel,
+    onKaydet({id:ilk?.id,musteri,tel:telSon,
       anaPersonelId:anaPersonelId||ilk?.anaPersonelId||"",
       anaPersonelAd:personeller.find(p=>p.id===(anaPersonelId||ilk?.anaPersonelId))?.ad||"",
       farkliSahipSebep:farkliSahipSebep||ilk?.farkliSahipSebep||"",
@@ -14922,6 +14937,8 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
                 onChange:e=>{
                   const val=e.target.value;
                   setMusteri(val);
+                  // Ad değişti: daha önce otomatik getirilen numara bu ada ait olmayabilir → temizle
+                  if(telOtoNot){ setTel(""); setTelOtoNot(false); }
                   if((val||tel).trim()) setMusteriKaydetUyari("");
                   if(farkliSahipSebep) setFarkliSahipSebep("");
                   if(farkliSahipDigerModu){ setFarkliSahipDigerModu(false); setFarkliSahipDigerMetin(""); }
@@ -14938,7 +14955,9 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
                     setMoneri(q.length>=2?personelMusteriDB.filter(m=>normText(m.ad).includes(q)||String(m.tel||"").includes(val)).slice(0,5):[]);
                   }
                 },
-                onBlur:()=>setTimeout(()=>setMoneri([]),200)
+                onBlur:()=>setTimeout(()=>{ setMoneri([]);
+                  // Öneriden seçilmediyse ve telefon boşsa: kayıtlı numarayı getir (öneriden seçildiyse onun numarası korunur)
+                  const t=formKayitliTel(musteri); if(t) setTel(prev=>{ if(prev) return prev; setTelOtoNot(true); return t; }); },200)
               }),
               (silIkonuAlani==="musteri"&&(musteri||tel))&&btn({type:"button","aria-label":"Müşteri ve telefonu temizle",
                 style:{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",width:24,height:24,
@@ -14980,6 +14999,7 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
                 onChange:e=>{
                   const val=e.target.value;
                   setTel(val);
+                  if(telOtoNot) setTelOtoNot(false);
                   if(musteri.trim()||temizTelefonRakam(val)) setMusteriKaydetUyari("");
                   setSilIkonuAlani(val||musteri?"tel":"");
                   const rakam=temizTelefonRakam(val);
@@ -15003,7 +15023,8 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
                 m.tel&&div({style:{fontSize:15,color:"var(--tx)",fontWeight:500}},"📞 "+m.tel),
                 div({style:{fontSize:12,color:genelToplamBolumStili.textColor||"var(--mu)",marginTop:2}},m.ad)
               ))
-            )
+            ),
+            telOtoNot && tel && div({style:{fontSize:11,color:"#1A7A34",marginTop:4,lineHeight:1.3}},"✓ Kayıtlı numara eklendi")
           ),
           btn({type:"button",title:"Rehberden telefon seç","aria-label":"Rehberden telefon seç",
             style:{gridColumn:2,gridRow:"1/3",width:64,
@@ -15242,8 +15263,14 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
                 // Hatırlatma WhatsApp ile gönderileceği için geçerli (11 haneli) telefon zorunludur.
                 // "Bu müşteri bana ait değil" akışında gerçek numara ekranda değil farkliSahipGercekTel'de
                 // gizli tutulur — kontrol de buna göre yapılmalı, yoksa telefon var olsa bile uyarı çıkar.
-                if(temizTelefonRakam(tel||farkliSahipGercekTel).length < 11){
-                  if(typeof showToast==="function") showToast("⚠️ Hatırlatma için Telefon Numarası Gereklidir. Lütfen Telefon Numarası Giriniz.","dikkat");
+                let _telKontrol = tel||farkliSahipGercekTel;
+                if(!_telKontrol){
+                  // Ad öneriden seçilmeden yazıldıysa: kendi müşterilerinden tek ve tam eşleşen kayıtlı numarayı getir
+                  const t=formKayitliTel(musteri);
+                  if(t){ setTel(t); setTelOtoNot(true); _telKontrol=t; }
+                }
+                if(!telefonGecerli(_telKontrol)){
+                  if(typeof showToast==="function") showToast(_telKontrol ? "⚠️ Telefon numarası eksik veya hatalı görünüyor. Lütfen kontrol edin." : "⚠️ Hatırlatma için Telefon Numarası Gereklidir. Lütfen Telefon Numarası Giriniz.","dikkat");
                   return;
                 }
                 if(musteri.trim()){
@@ -19094,6 +19121,18 @@ function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId
 }
 
 // ── Genel boş saat takvimi (sekreter): hangi saatte hangi personel boş, müşteriyi birine ata ──
+// Müşterinin kayıtlı telefonunu ADINDAN bulur — yalnızca ilgili personelin KENDİ müşterileri ve kayıtları arasında.
+// Ad tam (büyük/küçük harf ve Türkçe karakter farkı gözetmeden) eşleşmeli ve tek bir numaraya çıkmalı; aynı adda
+// farklı numaralı iki müşteri varsa tahmin edilmez ("" döner). Gizlilik: başka personelin müşterisinin numarası verilmez.
+function kayitliTelBul(ad, staffId, musteriListesi, kayitListeleri) {
+  const q = normText(String(ad||"").trim()), sid = String(staffId||"");
+  if(!q || !sid) return "";
+  const bulunan = new Map(); // rakamlar → ilk görülen yazım
+  const ekle = t => { const r=String(t||"").replace(/\D/g,"").replace(/^90(?=5\d{9}$)/,"").replace(/^0(?=5\d{9}$)/,""); if(r.length>=10 && !bulunan.has(r)) bulunan.set(r, String(t).trim()); };
+  (musteriListesi||[]).forEach(m=>{ if(m && m.tel && String(m.sahipId||"")===sid && normText(m.ad||"")===q) ekle(m.tel); });
+  if(!bulunan.size) (kayitListeleri||[]).forEach(l=>(l||[]).forEach(r=>{ if(r && r.tel && String(r.staffId||"")===sid && normText(r.musteri||"")===q) ekle(r.tel); }));
+  return bulunan.size===1 ? [...bulunan.values()][0] : "";
+}
 const RV_SEHVEN = "Sehven oluşturuldu"; // bu nedenle "iptal" edilen randevu iptal sayılmaz, silinir (durum:"silindi")
 const rvGorunur = r => !!r && r.durum!=="silindi"; // silinmiş randevu: eşitleme için listede kalır (silme kaydı), hiçbir ekranda/sayımda görünmez
 const RV_VARSAYILAN_SURE = 30; // süresi girilmemiş randevular bu kadar dakika dolu sayılır
@@ -25670,7 +25709,11 @@ if(DB) dbUpsertAyar("tema",tema);
         const bugunHat = TODAY();
         const bekleyenHat = (hatirlatmalar||[]).filter(h=>String(h.staffId)===String(kul.id)&&!h.gonderildi&&h.gonderiTarih<=bugunHat);
         // Gönderime hazır (vadesi gelen) hatırlatma kartları — "Hatırlatmalarım > Vadesi Gelen" sekmesinde gösterilir
-        const hatGonderKartlari = (liste) => (liste||[]).map(h2=>{
+        const hatGonderKartlari = (liste) => (liste||[]).map(h2Ham=>{
+              // Hatırlatmada telefon yoksa: hatırlatmanın sahibi personelin KENDİ müşteri kaydından (tek ve tam ad eşleşmesi) bulunur.
+              // Gönderilince numara hatırlatmaya da yazılır.
+              const telKayittan = !h2Ham.tel ? kayitliTelBul(h2Ham.musteriAd, h2Ham.staffId, musteriDB, [records,gecmis,bekleyen]) : "";
+              const h2 = telKayittan ? {...h2Ham, tel:telKayittan} : h2Ham;
               // Gönderim anında gerçek geçen günü hesapla ve mesajı güncelle.
               // Referans, hatırlatmanın OLUŞTURULDUĞU tarih değil, mesaj içinde geçen SAÇ KESİM
               // tarihidir (h2.hizmetTarihi varsa o, yoksa mesaj metninden geri okunur) — aksi halde
@@ -25702,7 +25745,7 @@ if(DB) dbUpsertAyar("tema",tema);
               const gonderildiKaydet = () => { if(_uretilen) hatSonSablonKaydet(h2, sablonNo); };
               const linkliFoto = fotoEkli && _fotoBulutUrlMi(sonFoto.url);
               const gonderildiIsaretle = () => {
-                setHatirlatmalar(p=>p.map(x=>x.id===h2.id?{...x,gonderildi:true,gonderildiTarih:TODAY()}:x));
+                setHatirlatmalar(p=>p.map(x=>x.id===h2.id?{...x,tel:x.tel||h2.tel||"",gonderildi:true,gonderildiTarih:TODAY()}:x));
                 dbUpsert("hatirlatmalar",{...h2,gonderildi:true,gonderildiTarih:TODAY()},"isletme_id,id");
               };
               const telFmt = () => { const raw=String(h2.tel||"").replace(/[^0-9]/g,""); return raw.startsWith("90")?raw:raw.startsWith("0")?"90"+raw.slice(1):"90"+raw; };
@@ -25711,7 +25754,7 @@ if(DB) dbUpsertAyar("tema",tema);
               if(paylasimDestekli && fotoEkli) sonFoto.hepsi.forEach((x,i)=>paylasimDosyasi(x.u, "son-sac-kesimi-"+(i+1)));
               return div({key:h2.id,style:{background:"var(--bg3)",borderRadius:9,padding:"10px 12px",marginBottom:8}},
                 div({style:{fontSize:15,color:"var(--tx)",fontWeight:500,marginBottom:4}},"💇 "+h2.musteriAd),
-                h2.tel&&div({style:{fontSize:13,color:"#5a7a9a",marginBottom:4}},"📞 "+h2.tel),
+                h2.tel&&div({style:{fontSize:13,color:"#5a7a9a",marginBottom:4}},"📞 "+h2.tel+(telKayittan?" · müşteri kaydından":"")),
                 div({style:{fontSize:12,color:"var(--mu)",marginBottom:6}},"Hatırlatma: "+fmtT(h2.gonderiTarih)),
                 otoDurum&&div({style:{fontSize:12,fontWeight:600,color:otoDurum.renk,marginBottom:6,lineHeight:1.4}},otoDurum.metin),
                 div({style:{fontSize:13,color:"#7a9aba",background:"rgba(37,99,168,.05)",
