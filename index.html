@@ -6218,7 +6218,8 @@ const [umSekLocal, setUmSekLocal] = React.useState(aktifSekme||"ozet");
                   !arsivDuzMod&&btn({style:{padding:"6px 14px",borderRadius:8,border:"1px solid var(--br)",
                     background:"rgba(37,99,168,.06)",color:"var(--g)",fontSize:12,cursor:"pointer"},
                     onClick:()=>{
-                      setArsivDuzUrunler(ar.urunler.map(u=>({...u,
+                      setArsivDuzUrunler(ar.urunler.map((u,_i)=>({...u,
+                        _eskiIdx:_i,
                         _adet:String(u.adet||""),
                         _birimF:String(u.birimF||""),
                         _iskontoOran:String(u.iskontoOran||"0"),
@@ -6254,14 +6255,15 @@ const [umSekLocal, setUmSekLocal] = React.useState(aktifSekme||"ozet");
                         const matrah=b-iskT;
                         const kdvT=matrah*(toN(u.kdvOran||"20")/100);
                         const kabulAdet=(u._kabulAdet!==undefined&&u._kabulAdet!=="")?toN(u._kabulAdet):adet;
-                        return {...u,adet,birimF,iskontoOran:toN(u._iskontoOran||"0"),
+                        const {_eskiIdx, ...uTemiz} = u;
+                        return {...uTemiz,_eskiIdxGecici:_eskiIdx,adet,birimF,iskontoOran:toN(u._iskontoOran||"0"),
                           iskontoTutar:iskT,kdvTutar:kdvT,toplamF:matrah+kdvT,
                           alisF:birimF-isk,
                           kabulAdet,farkSebep:u._farkSebep||"",farkNot:u._farkNot||""};
                       });
                       // mkArsiv güncelle
                       mkArsivKirliRef.current=true;
-                      const yeniArsiv=mkArsiv.map(x=>(ar.id?x.id===ar.id:x===ar)?{...x,urunler:yeniUrunler,
+                      const yeniArsiv=mkArsiv.map(x=>(ar.id?x.id===ar.id:x===ar)?{...x,urunler:yeniUrunler.map(({_eskiIdxGecici,...xu})=>xu),
                         tedarikci:arsivDuzTedarikci.trim(),faturaN:arsivDuzFaturaN.trim(),faturaTarih:arsivDuzFaturaTarih,
                         irsaliyeN:arsivDuzIrsaliye.trim(),tarih:arsivDuzTarih,vade:arsivDuzVade,malKabulTarihi:arsivDuzMalKabulTarihi}:x);
                       setMkArsiv(yeniArsiv);
@@ -6286,54 +6288,75 @@ const [umSekLocal, setUmSekLocal] = React.useState(aktifSekme||"ozet");
                       // "stokTakipsiz:true" işaretli satırlar (Sadece Borç Kaydı, Fatura Ekle - Geçmiş Stok Tarihi)
                       // AÇIKÇA bu hesabın tamamen dışında tutulur — barkod/isim/adet ne şekilde değiştirilirse
                       // değiştirilsin, bu satırlar stoğa asla eklenmez/çıkarılmaz/güncellenmez.
-                      const eskiStokUrunler = ar.urunler.filter(u=>!u.sarfMi && !u.stokTakipsiz);
+                      // Aynı üründen faturada birden fazla satır olabilir (ör. biri iskontolu/bedelsiz). Bu yüzden eşleştirme
+                      // barkoda göre değil SATIR ↔ STOK PARTİSİ birebir yapılır: Mal Kabul her satır için ayrı parti açar;
+                      // faturadaki satırlar, aynı barkodlu partilerle sırasıyla eşlenir.
                       const yeniStokUrunler = yeniUrunler.filter(u=>!u.sarfMi && !u.stokTakipsiz);
-                      const eskiBarkodlar = new Set(eskiStokUrunler.map(u=>u.barkod));
-                      const yeniOrijinalBarkodlar = new Set(yeniStokUrunler.map(u=>u._orijinalBarkod||u.barkod));
 
                       setStokPartiler(p=>{
                         let yeniPartiler = [...p];
-
-                        // 1) Gerçekten çıkarılan ürünleri sil (orijinal barkodu yeni listede hiç yok)
-                        eskiStokUrunler.forEach(u=>{
-                          if(!yeniOrijinalBarkodlar.has(u.barkod)){
-                            yeniPartiler = yeniPartiler.filter(part=>
-                              !(part.barkod===u.barkod && part.faturaN===ar.faturaN && part.tarih===ar.tarih)
-                            );
-                          }
+                        const havuz = {};
+                        p.filter(part=>part.faturaN===ar.faturaN && part.tarih===ar.tarih)
+                          .forEach(part=>{ (havuz[part.barkod]=havuz[part.barkod]||[]).push(part.id); });
+                        const eskiIdxParti = {};   // eski satır sırası → parti id
+                        (ar.urunler||[]).forEach((u,i)=>{
+                          if(u.sarfMi || u.stokTakipsiz) return;
+                          const l = havuz[u.barkod];
+                          if(l && l.length) eskiIdxParti[i] = l.shift();
                         });
+                        // Satırı olmayan partiler (ör. önceki bir düzenlemede satırı silinip partisi kalmış) —
+                        // aynı ürün yeniden eklenirse yeni parti açmak yerine bunlara bağlanır (stok iki kez sayılmasın)
+                        const sahipsiz = {};
+                        Object.keys(havuz).forEach(bk=>{ if(havuz[bk].length) sahipsiz[bk] = havuz[bk].slice(); });
+                        const kullanilan = new Set();
+                        const partiGuncelle = (pid, u, eskiKabul) => {
+                          const yeniKabul = u.kabulAdet!==undefined ? toN(u.kabulAdet) : u.adet;
+                          const bek = Math.max(0, u.adet - yeniKabul);
+                          yeniPartiler = yeniPartiler.map(part=> part.id!==pid ? part : {...part,
+                            barkod:u.barkod, urunAd:u.urunAd, adet:u.adet, kalan:Math.max(0, toN(part.kalan) + (yeniKabul - eskiKabul)),
+                            alisF:u.alisF, beklenenAdet:bek, farkSebep:bek>0?(u.farkSebep||""):"", farkNot:bek>0?(u.farkNot||""):""});
+                        };
 
-                        // 2) Gerçekten yeni eklenen ürünler → yeni parti (orijinal barkodu eskiden hiç yoktu)
                         yeniStokUrunler.forEach(u=>{
-                          const orijinal = u._orijinalBarkod||u.barkod;
-                          if(!eskiBarkodlar.has(orijinal)){
-                            const kabul2 = u.kabulAdet!==undefined?toN(u.kabulAdet):u.adet;
-                            const bekleyen2 = Math.max(0,u.adet-kabul2);
-                            yeniPartiler.push({
-                              id: uid(), barkod:u.barkod, urunAd:u.urunAd, marka:u.marka||"",
-                              adet:u.adet, kalan:Math.max(0,kabul2), beklenenAdet:bekleyen2,
-                              farkSebep:bekleyen2>0?(u.farkSebep||""):"", farkNot:bekleyen2>0?(u.farkNot||""):"",
-                              alisF:u.alisF||u.birimF,
-                              faturaN:arsivDuzFaturaN.trim(), tarih:arsivDuzTarih, isletme_id:ar.isletme_id||""
-                            });
+                          const ei = u._eskiIdxGecici;
+                          const eskiU = (ei!==undefined && ei!==null) ? (ar.urunler||[])[ei] : null;
+                          // a) Faturada zaten olan satır → kendi partisini güncelle (kalan korunur, yalnız kabul farkı uygulanır)
+                          if(eskiU && eskiIdxParti[ei]){
+                            const pid = eskiIdxParti[ei]; kullanilan.add(pid);
+                            const eskiKabul = eskiU.kabulAdet!==undefined ? toN(eskiU.kabulAdet) : toN(eskiU.adet);
+                            partiGuncelle(pid, u, eskiKabul);
+                            return;
                           }
+                          // b) Eskiden de stok satırıydı ama partisi bulunamadı → stoğa dokunma (önceki davranış)
+                          if(eskiU && !eskiU.sarfMi && !eskiU.stokTakipsiz) return;
+                          // c) Yeni satır (veya Sarf'tan stoğa çevrilen) → önce sahipsiz partiye bağla, yoksa yeni parti aç
+                          const sl = sahipsiz[u._orijinalBarkod||u.barkod] || sahipsiz[u.barkod];
+                          if(sl && sl.length){
+                            const opid = sl.shift(); kullanilan.add(opid);
+                            // Sahipsiz partinin adet bilgisi güvenilir olmayabilir (eski düzenlemede üzerine yazılmış olabilir);
+                            // stoğu şişirmemek için kalan, mevcut kalanı ve yeni kabul adedini aşmayacak şekilde alınır.
+                            const yeniKabulO = u.kabulAdet!==undefined ? toN(u.kabulAdet) : u.adet;
+                            const bekO = Math.max(0, u.adet - yeniKabulO);
+                            yeniPartiler = yeniPartiler.map(part=> part.id!==opid ? part : {...part,
+                              barkod:u.barkod, urunAd:u.urunAd, adet:u.adet, kalan:Math.max(0, Math.min(toN(part.kalan), yeniKabulO)),
+                              alisF:u.alisF, beklenenAdet:bekO, farkSebep:bekO>0?(u.farkSebep||""):"", farkNot:bekO>0?(u.farkNot||""):""});
+                            return;
+                          }
+                          const kabul2 = u.kabulAdet!==undefined?toN(u.kabulAdet):u.adet;
+                          const bekleyen2 = Math.max(0,u.adet-kabul2);
+                          yeniPartiler.push({
+                            id: uid(), barkod:u.barkod, urunAd:u.urunAd, marka:u.marka||"",
+                            adet:u.adet, kalan:Math.max(0,kabul2), beklenenAdet:bekleyen2,
+                            farkSebep:bekleyen2>0?(u.farkSebep||""):"", farkNot:bekleyen2>0?(u.farkNot||""):"",
+                            alisF:u.alisF||u.birimF,
+                            faturaN:arsivDuzFaturaN.trim(), tarih:arsivDuzTarih, isletme_id:ar.isletme_id||""
+                          });
                         });
 
-                        // 3) Mevcut ürünler (orijinal barkoduyla eşleşen) — adet/kabul farkı VE barkod/isim
-                        //    düzeltmesi (varsa) uygulanır, kalan miktar korunur, sil+yeniden oluştur YAPILMAZ.
-                        yeniPartiler = yeniPartiler.map(part=>{
-                          if(part.faturaN!==ar.faturaN || part.tarih!==ar.tarih) return part;
-                          if(!eskiBarkodlar.has(part.barkod)) return part; // bu partiye ait eski satır yok, adım 2'de zaten işlendi
-                          const yeniU = yeniStokUrunler.find(u=>(u._orijinalBarkod||u.barkod)===part.barkod);
-                          if(!yeniU) return part;
-                          const eskiU = eskiStokUrunler.find(u=>u.barkod===part.barkod);
-                          const eskiAdet = eskiU?.adet||0;
-                          const eskiKabul = eskiU && eskiU.kabulAdet!==undefined ? toN(eskiU.kabulAdet) : eskiAdet;
-                          const yeniKabul = yeniU.kabulAdet!==undefined ? toN(yeniU.kabulAdet) : yeniU.adet;
-                          const kabulFark = yeniKabul - eskiKabul;
-                          const bekleyen3 = Math.max(0, yeniU.adet - yeniKabul);
-                          return {...part, barkod:yeniU.barkod, urunAd:yeniU.urunAd, adet:yeniU.adet, kalan:Math.max(0,part.kalan+kabulFark), alisF:yeniU.alisF,
-                            beklenenAdet:bekleyen3, farkSebep:bekleyen3>0?(yeniU.farkSebep||""):"", farkNot:bekleyen3>0?(yeniU.farkNot||""):""};
+                        // d) Listeden çıkarılan (veya Sarf'a çevrilen) satırın KENDİ partisi silinir — aynı üründen diğer satırlara dokunulmaz
+                        Object.keys(eskiIdxParti).forEach(i=>{
+                          const pid = eskiIdxParti[i];
+                          if(!kullanilan.has(pid)) yeniPartiler = yeniPartiler.filter(x=>x.id!==pid);
                         });
 
                         // 4) Fatura No / Tarih değiştiyse, bu faturaya ait tüm mevcut stok partilerini yeni değerlerle eşitle
@@ -6465,7 +6488,7 @@ const [umSekLocal, setUmSekLocal] = React.useState(aktifSekme||"ozet");
               div({style:{flex:1}},
                 h(UrunAramaBilesen,{aramaVal:arsivDuzArama,setAramaVal:setArsivDuzArama,
                   onEkle:u=>{
-                    if(arsivDuzUrunler.find(x=>x.barkod===u.b)){showToast("Zaten eklendi","uy");return;}
+                    if(arsivDuzUrunler.find(x=>x.barkod===u.b)) showToast("Bu ürün faturada zaten var — ayrı satır olarak eklendi","ba");
                     setArsivDuzUrunler(p=>[...p,{barkod:u.b,urunAd:u.a,marka:u.m,
                       _adet:"",_birimF:String(u.bp||""),_iskontoOran:"0",kdvOran:"20",
                       _kabulAdet:"",_farkSebep:"",_farkNot:""}]);
@@ -7187,7 +7210,7 @@ const [umSekLocal, setUmSekLocal] = React.useState(aktifSekme||"ozet");
                 div({style:{flex:"1 1 320px",maxWidth:480,minWidth:0}},
                 h(UrunAramaBilesen,{aramaVal:mkIsimArama,setAramaVal:setMkIsimArama,
                     onEkle:u=>{
-                      if(mkUrunler.find(x=>x.barkod===u.b)){showToast("Zaten eklendi","uy");return;}
+                      if(mkUrunler.find(x=>x.barkod===u.b)) showToast("Bu ürün faturada zaten var — ayrı satır olarak eklendi","ba");
                       setMkUrunler(p=>[...p,{barkod:u.b,urunAd:u.a,marka:u.m,ml:u.ml,
                         adet:"",birimF:String(u.bp||""),iskontoOran:"0",kdvOran:"20",sarfMi:u.tip==="sarf"}]);
                     },
