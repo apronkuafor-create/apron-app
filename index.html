@@ -21331,6 +21331,16 @@ if(DB) dbUpsertAyar("tema",tema);
       setRandevular(p=>(p||[]).map(x=>x&&x.id===rv.id?{...x,kayitId:kid,guncelleme:Date.now()}:x));
     });
   },[randevular,kul&&kul.id]);
+  // 4b) Gün sonu yönetici tarafından geri gönderildiyse: kaydı tekrar bekleyende olan randevuyu arşivden çıkar
+  //     (randevular personelin kendi cihazından yazılır; arşiv yalnızca gün sonunda gönderilen kayıtlar için yapılır)
+  useEffect(()=>{
+    if(!kul) return;
+    const bekIds = new Set((bekleyen||[]).filter(r=>r && !r.gonderildi && String(r.staffId)===String(kul.id)).map(r=>String(r.id)));
+    if(!bekIds.size) return;
+    const acilacak = new Set((randevular||[]).filter(rv=>rv && rv.arsiv && rv.kayitId && String(rv.staffId)===String(kul.id) && bekIds.has(String(rv.kayitId))).map(rv=>rv.id));
+    if(!acilacak.size) return;
+    setRandevular(p=>(p||[]).map(rv=>rv && acilacak.has(rv.id) ? {...rv, arsiv:false, arsivTarih:"", guncelleme:Date.now()} : rv));
+  },[bekleyen,randevular,kul&&kul.id]);
   // 4) Kayıt formu doldurulup kaydedilince randevu "Geldi" olur
   useEffect(()=>{
     if(!kul) return;
@@ -22916,6 +22926,101 @@ if(DB) dbUpsertAyar("tema",tema);
       {staffId:kul.id, staffAd:kul.ad, kayitSayisi:ids.length, kayitIdleri:ids}
     );
     showToast("Veriler yoneticiye gonderildi!");
+  };
+
+  // ── GÜN SONUNU PERSONELE GERİ GÖNDER (yönetici) ──
+  // Personel o kayıtları hiç göndermemiş gibi olur:
+  //  • kayıtlar "gönderildi" işaretini kaybeder → tüm hesaplardan (ciro, hesap sağlaması, hakediş, hizmet satışları,
+  //    personel kayıtları…) düşer ve personelin bekleyenlerine döner (buluta yazılır; personel cihazına anında iner)
+  //  • gün sonunda stoktan düşülen ürünler stoğa geri eklenir (personel yeniden gönderince tekrar düşer)
+  //  • gün sonunda otomatik yazılan "Çalıştı - kayıt yapıldı" devam işareti silinir (o gün başka gönderilmiş kaydı yoksa)
+  //  • ilgili gün sonu bildirimi "geri gönderildi" olarak kapanır, personele bilgi bildirimi gider
+  //  • arşive alınan randevular personelin cihazında kendiliğinden geri açılır (bkz. randevu etkisi)
+  const [gsGeriOnay, setGsGeriOnay] = useState(null); // {kayitIdleri, bildirimId, staffAd, tarihler, sayi}
+  const gunSonuGeriGonderHazirla = ({kayitIdleri, bildirimId}) => {
+    const idSet = new Set((kayitIdleri||[]).map(String));
+    const m = {};
+    [...(gecmis||[]),...(records||[])].forEach(r=>{ if(r && idSet.has(String(r.id)) && r.gonderildi!==false) m[String(r.id)]=r; });
+    const liste = Object.values(m);
+    if(!liste.length){ showToast("Geri gönderilecek kayıt bulunamadı (silinmiş veya zaten geri gönderilmiş olabilir)","uy"); return; }
+    const adlar = [...new Set(liste.map(r=>r.staffAd||"").filter(Boolean))];
+    setGsGeriOnay({kayitIdleri:liste.map(r=>r.id), bildirimId:bildirimId||null, staffAd:adlar.join(", "),
+      tarihler:[...new Set(liste.map(r=>r.tarih).filter(Boolean))].sort(), sayi:liste.length});
+  };
+  const gunSonuGeriGonder = ({kayitIdleri, bildirimId}) => {
+    const idSet = new Set((kayitIdleri||[]).map(String));
+    const m = {};
+    [...(gecmis||[]),...(records||[])].forEach(r=>{ if(r && idSet.has(String(r.id)) && r.gonderildi!==false) m[String(r.id)]=r; });
+    const liste = Object.values(m);
+    if(!liste.length){ showToast("Geri gönderilecek kayıt bulunamadı","uy"); return false; }
+    const ids = new Set(liste.map(r=>String(r.id)));
+
+    // 1) Stok: gün sonunda FIFO ile düşülen miktar (adet − ön sipariş) geri eklenir
+    liste.forEach(kayit=>{
+      if(stokOncesiKayit(kayit)) return;
+      const farklar = {};
+      (kayit.urunler||[]).forEach(u=>{
+        if(!u || !u.b || !toN(u.qty)) return;
+        const k = Math.max(0, toN(u.qty) - toN(u.siparisAdet));
+        if(k>0) farklar[u.b] = (farklar[u.b]||0) - k;   // negatif fark = stoğa geri koy
+      });
+      if(!Object.keys(farklar).length) return;
+      stokSebepIle({tip:"satis_duzeltme", kaynak:"kayit:"+kayit.id}, ()=>setStokPartiler(prev=>stokPartiFarkUygula(prev, farklar)));
+    });
+
+    // 2) Kayıtlar → bekleyen (gönderilmemiş)
+    const geri = liste.map(r=>({...r, gonderildi:false}));
+    setRecords(p=>(p||[]).filter(r=>!ids.has(String(r.id))));
+    setGecmis(p=>(p||[]).filter(r=>!ids.has(String(r.id))));
+    setBekleyen(p=>[...geri, ...(p||[]).filter(r=>!ids.has(String(r.id)))]);
+    setKayitPanelSonuc(p=>{
+      if(!p) return p;
+      const kalan = (p.kayitlar||[]).filter(r=>!ids.has(String(r.id)));
+      const ms = new Set(); let hKK=0,hIB=0,hNK=0,uK=0,uI=0,uN=0;
+      kalan.forEach(r=>{ const mk=(r.musteri||"").trim().toLowerCase()+"|"+String(r.tel||"").replace(/\D/g,""); if(mk!=="|") ms.add(mk);
+        hKK+=toN(r.hizKK||0); hIB+=toN(r.hizIB||0); hNK+=toN(r.hizNK||0); uK+=toN(r.uKK||0); uI+=toN(r.uIB||0); uN+=toN(r.uNK||0); });
+      return {...p, kayitlar:kalan, musteriSay:ms.size, kayitSay:kalan.length, hizKK:hKK, hizIB:hIB, hizNK:hNK, hizTop:hKK+hIB+hNK,
+        uKK:uK, uIB:uI, uNK:uN, uTop:uK+uI+uN, topKK:hKK+uK, topIB:hIB+uI, topNK:hNK+uN, genelTop:hKK+hIB+hNK+uK+uI+uN};
+    });
+    ids.forEach(id=>dbGnc("kayitlar",{gonderildi:false},id));
+
+    // 3) Devam: otomatik "Çalıştı - kayıt yapıldı" işaretini kaldır (o gün bu personelin gönderilmiş başka kaydı kalmadıysa)
+    const kalanGonderilmis = (records||[]).filter(r=>r && r.gonderildi!==false && !ids.has(String(r.id)));
+    const staffTarih = {};
+    liste.forEach(r=>{ if(r.staffId && r.tarih){ (staffTarih[r.staffId] = staffTarih[r.staffId] || new Set()).add(r.tarih); } });
+    Object.keys(staffTarih).forEach(sid=>{
+      const silinecek = [...staffTarih[sid]].filter(t=>
+        (devDB||{})[t+"_"+sid]==="Çalıştı - kayıt yapıldı" &&
+        !kalanGonderilmis.some(r=>String(r.staffId)===String(sid) && r.tarih===t));
+      if(silinecek.length) devKayitlariSil(sid, silinecek);
+    });
+
+    // 4) Yönetici bildirimleri: bu kayıtların hepsini içeren açık gün sonu bildirimleri "geri gönderildi" olarak kapanır
+    const kapat = (yonBildirimMerkezi||[]).filter(b=>{
+      if(!b || b.tip!=="gunSonu_bildirim") return false;
+      if(bildirimId && b.id===bildirimId) return true;
+      const kids = ((b.ekstra||{}).kayitIdleri||[]).map(String);
+      return !b.okundu && kids.length>0 && kids.every(k=>ids.has(k));
+    });
+    const zaman = new Date().toISOString();
+    kapat.forEach(b=>{
+      const ekstra = {...(b.ekstra||{}), geriGonderildi:zaman};
+      setYonBildirimMerkezi(p=>(p||[]).map(x=>x.id===b.id?{...x,okundu:true,ekstra}:x));
+      if(DB) DB.from("yon_bildirim_merkezi").update({okundu:true, ekstra}).eq("id",b.id).then(()=>{}).catch(()=>{});
+    });
+
+    // 5) Personele bilgi bildirimi (Personel Paneli › Bildirimler)
+    const staffGrup = {};
+    liste.forEach(r=>{ const k=String(r.staffId||""); (staffGrup[k] = staffGrup[k] || {staffId:r.staffId, staffAd:r.staffAd||"", tarihler:new Set(), sayi:0}); staffGrup[k].tarihler.add(r.tarih); staffGrup[k].sayi++; });
+    const yeniBil = Object.values(staffGrup).filter(g=>g.staffId).map(g=>{
+      const tl = [...g.tarihler].filter(Boolean).sort();
+      return {id:uid(), kaynak:"yonDirekt", islem:"gunSonuGeri", staffId:g.staffId, tarih:tl[0]||TODAY(), tarihler:tl,
+        kayitSayisi:g.sayi, musteri:"", durum:"bekliyor", tarihGonder:TODAY()};
+    });
+    if(yeniBil.length) setYonBildirim(p=>[...yeniBil, ...(p||[])]);
+
+    showToast(liste.length+" kayıt personele geri gönderildi","ba");
+    return true;
   };
 
   const pKayitRef = React.useRef(false);
@@ -26711,6 +26816,15 @@ if(DB) dbUpsertAyar("tema",tema);
                   tamamBtn
                 );
               }
+              if(b.islem==="gunSonuGeri"){
+                const tl = (b.tarihler&&b.tarihler.length?b.tarihler:[b.tarih]).filter(Boolean).map(fmtT).join(", ");
+                return div({key:b.id,"data-t":"gs-geri-bildirim",style:{background:"rgba(255,149,0,.08)",border:"1px solid rgba(255,149,0,.3)",borderRadius:9,padding:"10px 12px",marginBottom:8}},
+                  div({style:{fontSize:14,color:"#b86e00",fontWeight:700,marginBottom:6}},"↩ Gün sonu formunuz geri gönderildi"),
+                  div({style:{fontSize:13,color:"var(--tx)",lineHeight:1.5,marginBottom:10}},
+                    "Yönetici, "+tl+" tarihli kayıt formunuzda yanlışlık olduğunu düşündüğü için formu size geri gönderdi. Lütfen inceleyip hataları düzeltin ve tekrar gün sonu yapın."),
+                  tamamBtn
+                );
+              }
               const sil = b.islem==="sil";
               if(!sil && b.oncekiKayit && b.yeniKayit){
                 // ── Karşılaştırmalı düzenleme kartı ──
@@ -30108,8 +30222,11 @@ if(DB) dbUpsertAyar("tema",tema);
                             setGunSonuIncele({bildirimId:b.id, staffAd:ekstra.staffAd||b.baslik, kayitlar:ilgiliKayitlar, kayitIdleri});
                           }},"🔍 İncele ve Onayla")
                       ),
-                      b.tip==="gunSonu_bildirim" && b.okundu && div({style:{fontSize:12,color:"var(--mu)",padding:"6px 0",display:"flex",alignItems:"center",gap:6}},
-                        h("span",{style:{color:"#34C759"}},"✓"), "Onaylandı"
+                      b.tip==="gunSonu_bildirim" && b.okundu && ((b.ekstra||{}).geriGonderildi
+                        ? div({style:{fontSize:12,color:"#b86e00",padding:"6px 0",display:"flex",alignItems:"center",gap:6}},
+                            h("span",null,"↩"), "Personele geri gönderildi")
+                        : div({style:{fontSize:12,color:"var(--mu)",padding:"6px 0",display:"flex",alignItems:"center",gap:6}},
+                            h("span",{style:{color:"#34C759"}},"✓"), "Onaylandı")
                       ),
                       !b._personelTalep && b.tip==="bekleyen_onay" && btn({style:{
                         flex:1,background:"rgba(0,113,227,.08)",border:"1px solid rgba(0,113,227,.2)",
@@ -31159,9 +31276,28 @@ if(DB) dbUpsertAyar("tema",tema);
             // YENI: Sorgulanan kayit kartlari - yonetici buradan duzenleyebilir/silebilir
             kayitPanelSonuc && (kayitPanelSonuc.kayitlar||[]).length>0 && div({style:{marginTop:14}},
               div({style:{fontSize:12,color:"#4a5568",letterSpacing:1.2,textTransform:"uppercase",fontWeight:700,margin:"4px 0 10px 2px"}},"Islem Kayitlari ("+kayitPanelSonuc.kayitlar.length+")"),
-              kayitPanelSonuc.kayitlar.map(r=>h(KayitKarti,{r,key:r.id,onDetay:setDetay,
-                onDuzenle:rr=>setKayitForm({...rr,_yonDirektDuzenle:true}),
-                onSil:id=>{ const rr=(kayitPanelSonuc.kayitlar||[]).find(x=>String(x.id)===String(id)); if(rr) setYonSilOnay(rr); }}))
+              // Kayıtlar personel + gün bazında gruplanır; her gün sonu grubu personele geri gönderilebilir
+              (()=>{
+                const gruplar = [], gm = {};
+                (kayitPanelSonuc.kayitlar||[]).forEach(r=>{
+                  const k = (r.tarih||"")+"|"+String(r.staffId||"");
+                  if(!gm[k]){ gm[k] = {k, tarih:r.tarih||"", staffId:r.staffId, staffAd:r.staffAd||"", kayitlar:[]}; gruplar.push(gm[k]); }
+                  gm[k].kayitlar.push(r);
+                });
+                return gruplar.map(g=>div({key:g.k,"data-t":"pk-gun-grup",style:{marginBottom:12}},
+                  div({style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",
+                    padding:"8px 10px",margin:"0 0 6px",borderRadius:10,background:"rgba(0,113,227,.06)",border:"1px solid rgba(0,113,227,.14)"}},
+                    div({style:{fontSize:12.5,color:"#1f2937",fontWeight:600}},
+                      fmtT(g.tarih)+" · "+(g.staffAd||"—")+" · "+g.kayitlar.length+" kayıt"),
+                    g.kayitlar.some(r=>r.gonderildi!==false) && btn({"data-t":"pk-geri-gonder",style:{fontSize:12,fontWeight:700,padding:"6px 10px",borderRadius:8,
+                      border:"1px solid rgba(255,149,0,.45)",background:"rgba(255,149,0,.10)",color:"#b86e00",cursor:"pointer"},
+                      onClick:()=>gunSonuGeriGonderHazirla({kayitIdleri:g.kayitlar.filter(r=>r.gonderildi!==false).map(r=>r.id)})},"↩ Gün sonunu geri gönder")
+                  ),
+                  g.kayitlar.map(r=>h(KayitKarti,{r,key:r.id,onDetay:setDetay,
+                    onDuzenle:rr=>setKayitForm({...rr,_yonDirektDuzenle:true}),
+                    onSil:id=>{ const rr=(kayitPanelSonuc.kayitlar||[]).find(x=>String(x.id)===String(id)); if(rr) setYonSilOnay(rr); }}))
+                ));
+              })()
             )
           ),
 
@@ -33125,6 +33261,27 @@ if(DB) dbUpsertAyar("tema",tema);
     ),
 
     // ── Gün Sonu İncele Modalı ──
+    gsGeriOnay&&div({"data-t":"gs-geri-onay",style:{position:"fixed",inset:0,zIndex:9000,background:"rgba(0,0,0,.55)",
+      display:"flex",alignItems:"center",justifyContent:"center",padding:16},
+      onClick:e=>{ if(e.target===e.currentTarget) setGsGeriOnay(null); }},
+      div({style:{background:"var(--bg2)",borderRadius:16,width:"100%",maxWidth:420,padding:"20px 20px 16px",boxShadow:"0 20px 60px rgba(0,0,0,.3)"}},
+        div({style:{fontSize:17,fontWeight:700,color:"var(--tx)",marginBottom:8}},"↩ Gün sonunu personele geri gönder"),
+        div({style:{fontSize:14,color:"var(--tx)",marginBottom:10,lineHeight:1.5}},
+          h("b",null,gsGeriOnay.staffAd||"Personel")," · ",gsGeriOnay.tarihler.map(fmtT).join(", ")," · ",gsGeriOnay.sayi+" kayıt"),
+        div({style:{fontSize:12.5,color:"var(--mu)",lineHeight:1.6,background:"var(--bg3)",borderRadius:10,padding:"10px 12px",marginBottom:14}},
+          "• Kayıtlar tüm hesaplardan (ciro, hesap sağlaması, hakediş, hizmet satışları, personel kayıtları) çıkar ve personelin bekleyenlerine döner.",h("br"),
+          "• Satılan ürünler stoğa geri eklenir.",h("br"),
+          "• Personele \"formu düzeltip tekrar gün sonu yapın\" bildirimi gider.",h("br"),
+          "• Personel tekrar gün sonu yaptığında her şey yeni haliyle yerine oturur."),
+        div({style:{display:"flex",gap:10}},
+          btn({style:{flex:1,padding:"12px 0",borderRadius:10,border:"1px solid var(--br)",background:"var(--bg3)",color:"var(--mu)",fontSize:14,cursor:"pointer"},
+            onClick:()=>setGsGeriOnay(null)},"Vazgeç"),
+          btn({"data-t":"gs-geri-onayla",style:{flex:2,padding:"12px 0",borderRadius:10,border:"none",background:"#FF9500",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer"},
+            onClick:()=>{ const o=gsGeriOnay; setGsGeriOnay(null); if(gunSonuGeriGonder({kayitIdleri:o.kayitIdleri, bildirimId:o.bildirimId})) setGunSonuIncele(null); }},"Geri Gönder")
+        )
+      )
+    ),
+
     gunSonuIncele&&div({style:{position:"fixed",inset:0,zIndex:50,background:"rgba(0,0,0,.55)",
       display:"flex",alignItems:"flex-start",justifyContent:"center",padding:"20px 12px",overflowY:"auto"}},
       div({style:{background:"var(--bg)",borderRadius:18,width:"100%",maxWidth:520,
@@ -33176,6 +33333,9 @@ if(DB) dbUpsertAyar("tema",tema);
           btn({style:{flex:1,padding:"12px 0",borderRadius:10,border:"1px solid var(--br)",
             background:"var(--bg3)",color:"var(--mu)",fontSize:14,cursor:"pointer"},
             onClick:()=>setGunSonuIncele(null)},"Kapat"),
+          gunSonuIncele.kayitlar.length>0 && btn({"data-t":"gs-geri-gonder",style:{flex:1.4,padding:"12px 0",borderRadius:10,border:"1px solid rgba(255,149,0,.45)",
+            background:"rgba(255,149,0,.10)",color:"#b86e00",fontSize:14,fontWeight:700,cursor:"pointer"},
+            onClick:()=>gunSonuGeriGonderHazirla({kayitIdleri:gunSonuIncele.kayitIdleri||gunSonuIncele.kayitlar.map(r=>r.id), bildirimId:gunSonuIncele.bildirimId})},"↩ Geri Gönder"),
           btn({style:{flex:2,padding:"12px 0",borderRadius:10,border:"none",
             background:"linear-gradient(135deg,#1a5a30,#0e3a1a)",
             color:"#50b880",fontSize:14,fontWeight:700,cursor:"pointer"},
