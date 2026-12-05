@@ -19732,10 +19732,29 @@ function App() {
     setDevDB(p=>{ const y={...p}; if(String(b.tarih)!==t10) delete y[b.tarih+"_"+sid]; y[t10+"_"+sid]=ac; return y; });
     dbUpsert("devamsizliklar",[{staff_id:sid, tarih:t10, aciklama:ac}],"isletme_id,staff_id,tarih");
   };
+  // ── Devamsızlık bildirimi: İncele penceresi + personele geri gönderme ──
+  // Geri gönderilince personel o gün için hiç bildirim yapmamış gibi olur: devamsızlık kaydı silinir (Hizmet Satışları,
+  // hakediş vb. yerlerden düşer), gün personelin "Eksik Veri Girişi" listesine döner, personele bilgi bildirimi gider.
+  const [devIncele, setDevIncele] = useState(null);       // incelenen devamsizlik_onay bildirimi
+  const [devGeriOnay, setDevGeriOnay] = useState(false);  // pencere içindeki "emin misiniz" adımı
+  const devamsizlikGeriGonder = (b) => {
+    if(!b) return false;
+    const sid = b.ekstra?.manKulId; const t10 = String(b.tarih||"").slice(0,10);
+    if(!sid || !t10){ showToast("Bildirim bilgisi eksik","uy"); return false; }
+    const silinenDeger = (devDB||{})[t10+"_"+sid] || "";
+    devKayitlariSil(sid, [t10]);
+    const ekstra = {...(b.ekstra||{}), durum:"geriGonderildi", geriGonderildi:new Date().toISOString()};
+    setYonBildirimMerkezi(p=>(p||[]).map(x=>x.id===b.id?{...x,okundu:true,ekstra}:x));
+    if(DB && b.id) DB.from("yon_bildirim_merkezi").update({okundu:true, ekstra}).eq("id",b.id).then(()=>{}).catch(()=>{});
+    setYonBildirim(p=>[{id:uid(), kaynak:"yonDirekt", islem:"devamsizlikGeri", staffId:sid, tarih:t10, musteri:"",
+      devSebep:b.mesaj||"", silinenDeger, durum:"bekliyor", tarihGonder:TODAY()}, ...(p||[])]);
+    showToast((b.ekstra?.manKulAd||"Personel")+" — devamsızlık bildirimi geri gönderildi","ba");
+    return true;
+  };
   // Hizmet Satışları ekranından karar değiştirme (bildirim bulunursa onu da günceller)
   const devamsizlikKararTarih = (staffId, tarih, durum) => {
     const t10 = String(tarih||"").slice(0,10);
-    const b = (yonBildirimMerkezi||[]).find(x=>x && x.tip==="devamsizlik_onay" && String(x.ekstra?.manKulId)===String(staffId) && String(x.tarih||"").slice(0,10)===t10);
+    const b = (yonBildirimMerkezi||[]).find(x=>x && x.tip==="devamsizlik_onay" && x.ekstra?.durum!=="geriGonderildi" && String(x.ekstra?.manKulId)===String(staffId) && String(x.tarih||"").slice(0,10)===t10);
     if(b){ devamsizlikKarar(b, durum); return; }
     const eski = String((devDB||{})[t10+"_"+staffId]||"");
     const temiz = eski.replace(/\s*\((onay_bekliyor|Onay Bekliyor|bekliyor|onaylandi|onaysiz)\)/g,"").trim();
@@ -21354,6 +21373,16 @@ if(DB) dbUpsertAyar("tema",tema);
       setRandevular(p=>(p||[]).map(x=>x&&x.id===rv.id?{...x,kayitId:kid,guncelleme:Date.now()}:x));
     });
   },[randevular,kul&&kul.id]);
+  // 4c) Devamsızlık bildirimi geri gönderildiyse: bu cihazdaki aynı (eski) devamsızlık değerini sil → gün "Eksik Veri Girişi"ne döner.
+  //     Personel bu arada yeniden bildirdiyse (değer değiştiyse) dokunulmaz.
+  useEffect(()=>{
+    if(!kul) return;
+    const ilgili = (yonBildirim||[]).filter(b=>b && b.islem==="devamsizlikGeri" && String(b.staffId)===String(kul.id) && b.tarih);
+    if(!ilgili.length) return;
+    const sil = ilgili.filter(b=>{ const k=b.tarih+"_"+kul.id; return (devDB||{})[k]!==undefined && (devDB||{})[k]===b.silinenDeger; }).map(b=>b.tarih+"_"+kul.id);
+    if(!sil.length) return;
+    setDevDB(p=>{ const y={...p}; sil.forEach(k=>{ delete y[k]; }); return y; });
+  },[yonBildirim, devDB, kul&&kul.id]);
   // 4b) Gün sonu yönetici tarafından geri gönderildiyse: kaydı tekrar bekleyende olan randevuyu arşivden çıkar
   //     (randevular personelin kendi cihazından yazılır; arşiv yalnızca gün sonunda gönderilen kayıtlar için yapılır)
   useEffect(()=>{
@@ -26839,6 +26868,15 @@ if(DB) dbUpsertAyar("tema",tema);
                   tamamBtn
                 );
               }
+              if(b.islem==="devamsizlikGeri"){
+                return div({key:b.id,"data-t":"dev-geri-bildirim",style:{background:"rgba(255,149,0,.08)",border:"1px solid rgba(255,149,0,.3)",borderRadius:9,padding:"10px 12px",marginBottom:8}},
+                  div({style:{fontSize:14,color:"#b86e00",fontWeight:700,marginBottom:6}},"↩ Devamsızlık bildiriminiz geri gönderildi"),
+                  div({style:{fontSize:13,color:"var(--tx)",lineHeight:1.5,marginBottom:b.devSebep?6:10}},
+                    "Yönetici, "+fmtT(b.tarih)+" tarihli devamsızlık bildiriminizde yanlışlık olduğunu düşündüğü için bildirimi size geri gönderdi. Lütfen inceleyip hataları düzeltin ve o gün için tekrar bildirim yapın."),
+                  b.devSebep && div({style:{fontSize:12,color:"var(--mu)",marginBottom:10}},"Önceki bildiriminiz: "+b.devSebep),
+                  tamamBtn
+                );
+              }
               if(b.islem==="gunSonuGeri"){
                 const tl = (b.tarihler&&b.tarihler.length?b.tarihler:[b.tarih]).filter(Boolean).map(fmtT).join(", ");
                 return div({key:b.id,"data-t":"gs-geri-bildirim",style:{background:"rgba(255,149,0,.08)",border:"1px solid rgba(255,149,0,.3)",borderRadius:9,padding:"10px 12px",marginBottom:8}},
@@ -30202,35 +30240,26 @@ if(DB) dbUpsertAyar("tema",tema);
                           }},"✕ İptal Et")
                       ),
                       // ── Devamsızlık Onay Talebi ──
-                      b.tip==="devamsizlik_onay" && (b.ekstra?.durum||"bekliyor")==="bekliyor" && div({style:{display:"flex",flexDirection:"column",gap:8,width:"100%"}},
-                        b.ekstra?.rapor_url && div({style:{marginBottom:4}},
-                          h("a",{href:b.ekstra.rapor_url,target:"_blank",rel:"noopener noreferrer",
-                            style:{display:"inline-flex",alignItems:"center",gap:6,fontSize:12,color:"var(--g)",
-                              textDecoration:"none",padding:"5px 10px",borderRadius:7,
-                              border:"1px solid rgba(37,99,168,.3)",background:"rgba(37,99,168,.06)"}},
-                            "📄 Hastane Raporunu Görüntüle")
-                        ),
-                        div({style:{display:"flex",gap:8}},
-                          btn({style:{flex:1,padding:"9px 0",borderRadius:8,border:"1px solid rgba(52,199,89,.35)",
-                            background:"rgba(52,199,89,.1)",color:"#248A3D",fontSize:13,fontWeight:700,cursor:"pointer"},
-                            onClick:()=>{
-                              devamsizlikKarar(b,"onaylandi");
-                              showToast((b.ekstra?.manKulAd||"Personel")+" devamsızlığı onaylandı","ba");
-                            }},"✓ Onayla"),
-                          btn({style:{flex:1,padding:"9px 0",borderRadius:8,border:"1px solid rgba(224,96,96,.35)",
-                            background:"rgba(224,96,96,.08)",color:"#e06060",fontSize:13,fontWeight:700,cursor:"pointer"},
-                            onClick:()=>{
-                              devamsizlikKarar(b,"onaysiz");
-                              showToast((b.ekstra?.manKulAd||"Personel")+" devamsızlığı onaylanmadı — kayıt tutuldu","uy");
-                            }},"✕ Onaylama")
-                        )
+                      b.tip==="devamsizlik_onay" && (b.ekstra?.durum||"bekliyor")==="bekliyor" && div({style:{display:"flex",gap:8,width:"100%"}},
+                        btn({"data-t":"dev-incele",style:{flex:1,padding:"9px 0",borderRadius:8,
+                          border:"1px solid rgba(0,113,227,.3)",background:"rgba(0,113,227,.08)",
+                          color:"var(--g)",fontSize:13,fontWeight:700,cursor:"pointer"},
+                          onClick:()=>{ setDevGeriOnay(false); setDevIncele(b); }},"🔍 İncele ve Onayla")
                       ),
+                      b.tip==="devamsizlik_onay" && b.ekstra?.durum==="geriGonderildi" && div({style:{fontSize:12,color:"#b86e00",padding:"6px 0",display:"flex",alignItems:"center",gap:6}},
+                        h("span",null,"↩"),"Personele geri gönderildi"),
                       b.tip==="devamsizlik_onay" && b.ekstra?.durum==="onaylandi" && div({style:{fontSize:12,color:"#248A3D",padding:"6px 0",display:"flex",alignItems:"center",gap:6}},
-                        h("span",null,"✓"),"Devamsızlık onaylandı", btn({type:"button",onClick:()=>{ devamsizlikKarar(b,"bekliyor"); showToast("Karar geri alındı — yeniden onay bekliyor","ba"); },
+                        h("span",null,"✓"),"Devamsızlık onaylandı",
+                        btn({type:"button",onClick:()=>{ setDevGeriOnay(false); setDevIncele(b); },
+                          style:{marginLeft:"auto",fontSize:12,fontWeight:700,padding:"4px 10px",borderRadius:7,border:"1px solid rgba(0,113,227,.3)",background:"rgba(0,113,227,.06)",color:"var(--g)",cursor:"pointer"}},"🔍 İncele"),
+                        btn({type:"button",onClick:()=>{ devamsizlikKarar(b,"bekliyor"); showToast("Karar geri alındı — yeniden onay bekliyor","ba"); },
                           style:{marginLeft:"auto",fontSize:12,fontWeight:700,padding:"4px 10px",borderRadius:7,border:"1px solid var(--br)",background:"var(--bg2)",color:"var(--g)",cursor:"pointer"}},"↩ Kararı geri al")
                       ),
                       b.tip==="devamsizlik_onay" && b.ekstra?.durum==="onaysiz" && div({style:{fontSize:12,color:"#e06060",padding:"6px 0",display:"flex",alignItems:"center",gap:6}},
-                        h("span",null,"✕"),"Onaylanmadı — devamsızlık kaydedildi", btn({type:"button",onClick:()=>{ devamsizlikKarar(b,"bekliyor"); showToast("Karar geri alındı — yeniden onay bekliyor","ba"); },
+                        h("span",null,"✕"),"Onaylanmadı — devamsızlık kaydedildi",
+                        btn({type:"button",onClick:()=>{ setDevGeriOnay(false); setDevIncele(b); },
+                          style:{marginLeft:"auto",fontSize:12,fontWeight:700,padding:"4px 10px",borderRadius:7,border:"1px solid rgba(0,113,227,.3)",background:"rgba(0,113,227,.06)",color:"var(--g)",cursor:"pointer"}},"🔍 İncele"),
+                        btn({type:"button",onClick:()=>{ devamsizlikKarar(b,"bekliyor"); showToast("Karar geri alındı — yeniden onay bekliyor","ba"); },
                           style:{marginLeft:"auto",fontSize:12,fontWeight:700,padding:"4px 10px",borderRadius:7,border:"1px solid var(--br)",background:"var(--bg2)",color:"var(--g)",cursor:"pointer"}},"↩ Kararı geri al")
                       ),
                       // ── Gün Sonu Bildirimi: sadece İncele → modal içinden Onayla (körlemesine onay engellendi) ──
@@ -33284,6 +33313,66 @@ if(DB) dbUpsertAyar("tema",tema);
     ),
 
     // ── Gün Sonu İncele Modalı ──
+    devIncele&&(()=>{
+      const b = (yonBildirimMerkezi||[]).find(x=>x.id===devIncele.id) || devIncele;
+      const ek = b.ekstra||{};
+      const sid = ek.manKulId; const t10 = String(b.tarih||"").slice(0,10);
+      const durum = ek.durum||"bekliyor";
+      const mesaj = String(b.mesaj||"");
+      // "Tür: ayrıntı" veya "Tür — ayrıntı" biçimindeki metni ayır
+      let tur = mesaj, ayrinti = "";
+      const i1 = mesaj.indexOf(": "), i2 = mesaj.indexOf(" — ");
+      const ic = [i1,i2].filter(x=>x>0).sort((a,b)=>a-b)[0];
+      if(ic){ tur = mesaj.slice(0,ic); ayrinti = mesaj.slice(ic+(mesaj.slice(ic,ic+3)===" — "?3:2)); }
+      const gunKayit = [...(records||[]),...(bekleyen||[])].filter(r=>String(r.staffId)===String(sid) && r.tarih===t10);
+      const ay = t10.slice(0,7);
+      const ayDev = Object.keys(devDB||{}).filter(k=>k.endsWith("_"+sid) && k.slice(0,7)===ay)
+        .map(k=>({t:k.split("_")[0], v:String(devDB[k]||"")})).filter(x=>x.v && x.v!=="Çalıştı - kayıt yapıldı");
+      let olusma = "";
+      try{ if(b.created_at) olusma = new Date(b.created_at).toLocaleString("tr-TR",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"}); }catch(e){}
+      const satir = (lb, deger) => div({style:{display:"flex",gap:10,padding:"9px 0",borderTop:"1px solid var(--br)",fontSize:13.5}},
+        div({style:{width:118,flexShrink:0,color:"var(--mu)"}},lb), div({style:{flex:1,minWidth:0,color:"var(--tx)",fontWeight:600,wordBreak:"break-word"}},deger));
+      const durumEt = {bekliyor:["⏳ Onay bekliyor","#b86e00"], onaylandi:["✓ Onaylandı","#248A3D"], onaysiz:["✕ Onaylanmadı","#e06060"], geriGonderildi:["↩ Personele geri gönderildi","#b86e00"]}[durum] || [durum,"var(--mu)"];
+      const kapat = ()=>{ setDevIncele(null); setDevGeriOnay(false); };
+      return div({"data-t":"dev-incele-modal",style:{position:"fixed",inset:0,zIndex:50,background:"rgba(0,0,0,.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:16},
+        onClick:e=>{ if(e.target===e.currentTarget) kapat(); }},
+        div({style:{background:"var(--bg2)",borderRadius:16,width:"100%",maxWidth:460,maxHeight:"calc(100vh - 32px)",display:"flex",flexDirection:"column",boxShadow:"0 20px 60px rgba(0,0,0,.3)"}},
+          div({style:{padding:"18px 20px 10px",borderBottom:"1px solid var(--br)"}},
+            div({style:{fontSize:17,fontWeight:700,color:"var(--tx)"}},"📅 Devamsızlık Bildirimi"),
+            div({style:{fontSize:12.5,fontWeight:700,color:durumEt[1],marginTop:4}},durumEt[0])
+          ),
+          div({style:{padding:"6px 20px 12px",overflowY:"auto",flex:1}},
+            satir("Personel", ek.manKulAd||"—"),
+            satir("Devamsızlık günü", (()=>{ try{ return new Date(t10+"T12:00:00").toLocaleDateString("tr-TR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}); }catch(e){ return t10; } })()),
+            satir("Sebep", tur||"—"),
+            ayrinti && satir("Açıklama", ayrinti),
+            ek.rapor_url && satir("Hastane raporu", h("a",{href:ek.rapor_url,target:"_blank",rel:"noopener noreferrer",style:{color:"var(--g)"}},"📄 Raporu görüntüle")),
+            olusma && satir("Bildirim zamanı", olusma),
+            satir("O gün kaydı", gunKayit.length ? (gunKayit.length+" kayıt var") : "Kayıt yok"),
+            satir("Bu ay devamsızlık", ayDev.length ? (ayDev.length+" gün — "+ayDev.map(x=>fmtT(x.t).slice(0,5)).sort().join(", ")) : "Yok")
+          ),
+          devGeriOnay
+            ? div({style:{padding:"12px 20px 16px",borderTop:"1px solid var(--br)"}},
+                div({style:{fontSize:12.5,color:"var(--mu)",lineHeight:1.55,background:"var(--bg3)",borderRadius:10,padding:"10px 12px",marginBottom:12}},
+                  "Bildirim personele geri gönderilecek. Bu günün devamsızlık kaydı silinir ve gün, personelin \"Eksik Veri Girişi\" listesine döner. Personele \"inceleyip tekrar bildirin\" bildirimi gider."),
+                div({style:{display:"flex",gap:10}},
+                  btn({style:{flex:1,padding:"12px 0",borderRadius:10,border:"1px solid var(--br)",background:"var(--bg3)",color:"var(--mu)",fontSize:14,cursor:"pointer"},
+                    onClick:()=>setDevGeriOnay(false)},"Vazgeç"),
+                  btn({"data-t":"dev-geri-onayla",style:{flex:2,padding:"12px 0",borderRadius:10,border:"none",background:"#FF9500",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer"},
+                    onClick:()=>{ if(devamsizlikGeriGonder(b)) kapat(); }},"Geri Gönder")))
+            : div({style:{padding:"12px 20px 16px",borderTop:"1px solid var(--br)",display:"flex",gap:8,flexWrap:"wrap"}},
+                btn({style:{flex:"1 1 80px",padding:"12px 0",borderRadius:10,border:"1px solid var(--br)",background:"var(--bg3)",color:"var(--mu)",fontSize:14,cursor:"pointer"},
+                  onClick:kapat},"Kapat"),
+                durum!=="geriGonderildi" && btn({"data-t":"dev-geri-gonder",style:{flex:"1 1 110px",padding:"12px 0",borderRadius:10,border:"1px solid rgba(255,149,0,.45)",background:"rgba(255,149,0,.10)",color:"#b86e00",fontSize:14,fontWeight:700,cursor:"pointer"},
+                  onClick:()=>setDevGeriOnay(true)},"↩ Geri Gönder"),
+                durum==="bekliyor" && btn({"data-t":"dev-onaylama",style:{flex:"1 1 100px",padding:"12px 0",borderRadius:10,border:"1px solid rgba(224,96,96,.35)",background:"rgba(224,96,96,.08)",color:"#e06060",fontSize:14,fontWeight:700,cursor:"pointer"},
+                  onClick:()=>{ devamsizlikKarar(b,"onaysiz"); showToast((ek.manKulAd||"Personel")+" devamsızlığı onaylanmadı — kayıt tutuldu","uy"); kapat(); }},"✕ Onaylama"),
+                durum==="bekliyor" && btn({"data-t":"dev-onayla",style:{flex:"1 1 100px",padding:"12px 0",borderRadius:10,border:"none",background:"#34C759",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer"},
+                  onClick:()=>{ devamsizlikKarar(b,"onaylandi"); showToast((ek.manKulAd||"Personel")+" devamsızlığı onaylandı","ba"); kapat(); }},"✓ Onayla"))
+        )
+      );
+    })(),
+
     gsGeriOnay&&div({"data-t":"gs-geri-onay",style:{position:"fixed",inset:0,zIndex:9000,background:"rgba(0,0,0,.55)",
       display:"flex",alignItems:"center",justifyContent:"center",padding:16},
       onClick:e=>{ if(e.target===e.currentTarget) setGsGeriOnay(null); }},
