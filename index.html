@@ -19199,9 +19199,12 @@ const rvAyniKisi = (ad, tel, x) => {
 
 // ── Randevu ekleme / düzenleme / erteleme / iptal penceresi ────────────────
 // Randevu formunda: müşterinin ödenmemiş borcu varsa hatırlatma kutusu (kaydı engellemez)
-function RvBorcUyari({borclar, ad, tel, kulId}){
+function RvBorcUyari({borclar, ad, tel, kulId, onBorcKapat}){
+  const [kapat, setKapat] = React.useState(null);   // {id, tarih} — "ödendi, sil" için tarih soruluyor
+  const [kapatilan, setKapatilan] = React.useState({}); // bu pencerede kapatılanlar (liste yenilenene kadar gizlenir)
+  const [kapatHata, setKapatHata] = React.useState("");
   if(!Array.isArray(borclar) || !borclar.length || !String(ad||"").trim()) return null;
-  const esles = borclar.filter(b=>b && b.durum==="acik" && rvAyniKisi(ad, tel, {musteriAd:b.musteri||"", tel:b.tel||""}))
+  const esles = borclar.filter(b=>b && b.durum==="acik" && !kapatilan[String(b.id)] && rvAyniKisi(ad, tel, {musteriAd:b.musteri||"", tel:b.tel||""}))
     .sort((a,b)=>String(a.islemTarihi||"").localeCompare(String(b.islemTarihi||"")));
   if(!esles.length) return null;
   const toplam = esles.reduce((t,b)=>t+toN(b.tutar),0);
@@ -19221,13 +19224,41 @@ function RvBorcUyari({borclar, ad, tel, kulId}){
           h("b",{style:{color:"#B5531A",whiteSpace:"nowrap"}},fmt(toN(b.tutar)))),
         kalemler.length>0 && div({style:{marginTop:2}},kalemler.join(", ")),
         b.elle && b.aciklama && div({style:{marginTop:2}},"✍️ "+b.aciklama),
-        (baskasi || !kulId) && b.staffAd && div({style:{marginTop:2,color:"#8a5a3c"}},"İşlemi yapan: "+b.staffAd)
+        (baskasi || !kulId) && b.staffAd && div({style:{marginTop:2,color:"#8a5a3c"}},"İşlemi yapan: "+b.staffAd+" · ödendiyse kapatma onun panelinden yapılır"),
+        // Ödenmiş ama silinmesi unutulmuşsa: ödeme tarihini sor, sonra kapat (yalnız kendi borcu)
+        (()=>{
+          const kendi = onBorcKapat && kulId && String(b.staffId||"")===String(kulId);
+          if(!kendi) return null;
+          const acik = kapat && kapat.id===b.id;
+          if(!acik) return h("button",{type:"button","data-t":"rv-borc-sil",onClick:()=>{ setKapatHata(""); setKapat({id:b.id, tarih:TODAY()}); },
+            style:{marginTop:6,padding:"5px 10px",borderRadius:8,border:"1px solid rgba(192,57,43,.35)",background:"#fff",color:"#c0392b",fontSize:12,fontWeight:700,cursor:"pointer"}},
+            "🗑 Ödendi, sil");
+          const min = String(b.islemTarihi||"").slice(0,10), max = TODAY();
+          const gecerli = !!kapat.tarih && kapat.tarih<=max && (!min || kapat.tarih>=min);
+          return div({"data-t":"rv-borc-sil-tarih",style:{marginTop:7,padding:"9px 10px",borderRadius:10,background:"#fff",border:"1px solid rgba(192,57,43,.3)"}},
+            div({style:{fontSize:12.5,fontWeight:700,color:"#1D1D1F",marginBottom:6}},"Müşteri bu borcu hangi tarihte ödedi?"),
+            h("input",{type:"date",className:"fi","data-t":"rv-borc-odeme-tarihi",min:min||undefined,max,value:kapat.tarih||"",style:{margin:0,width:"100%",boxSizing:"border-box"},
+              onChange:e=>{ const v=e.target.value; setKapat(k=>({...k,tarih:v})); setKapatHata(""); }}),
+            kapatHata && div({style:{fontSize:11.5,color:"#c0392b",fontWeight:700,marginTop:6}},kapatHata),
+            div({style:{fontSize:11,color:"#8a5a3c",margin:"6px 0 8px"}},"Borç bu tarihte ödendi olarak kapatılır. Yeni kayıt açılmaz, hiçbir hesaba eklenmez."),
+            div({style:{display:"flex",gap:8}},
+              h("button",{type:"button",onClick:()=>setKapat(null),style:{flex:1,padding:"8px 0",borderRadius:8,border:"1px solid var(--br)",background:"var(--bg3)",color:"var(--mu)",fontSize:13,cursor:"pointer"}},"Vazgeç"),
+              h("button",{type:"button","data-t":"rv-borc-sil-onay",onClick:()=>{
+                  if(!gecerli){ setKapatHata(min && kapat.tarih<min ? "Ödeme tarihi borç tarihinden ("+fmtT(min)+") önce olamaz" : "Geçerli bir ödeme tarihi seçin (bugünden sonra olamaz)"); return; }
+                  setKapatHata("");
+                  if(onBorcKapat(b, kapat.tarih)){ setKapatilan(p=>({...p,[String(b.id)]:true})); setKapat(null); }
+                },
+                style:{flex:2,padding:"8px 0",borderRadius:8,border:"none",background:"#c0392b",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer",opacity:gecerli?1:.5}},"Ödendi olarak kapat")
+            )
+          );
+        })()
       );
     }),
-    div({style:{fontSize:11.5,color:"#8a5a3c",marginTop:8}},"Müşteri ödeme yaparken bu borcu da hatırlatın.")
+    div({style:{fontSize:11.5,color:"#8a5a3c",marginTop:8}},"Müşteri ödeme yaparken bu borcu da hatırlatın."),
+    div({style:{fontSize:11.5,color:"#8a5a3c",marginTop:4}},"Not: Müşteri bu borcu ödemiş ama kaydı kapatılmamış olabilir. Ödendiyse \"Ödendi, sil\" ile ödeme tarihini seçip kapatın.")
   );
 }
-function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId, onKaydet, onIptalOnay, onKapat, borclar}){
+function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId, onKaydet, onIptalOnay, onKapat, borclar, onBorcKapat}){
   const bas = rv || varsayilan || {};
   const [ad,setAd]       = React.useState(mod==="yeni" ? "" : (rv&&rv.musteriAd)||"");
   const [tel,setTel]     = React.useState((rv&&rv.tel)||"");
@@ -19336,11 +19367,11 @@ function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId
                     m.tel && div({style:{fontSize:12,color:"var(--mu)"}},"📞 "+m.tel))))),
               div({style:etiket},"Telefon (isteğe bağlı)"),
               h("input",{className:"fi",type:"tel",inputMode:"tel",placeholder:"05xx xxx xx xx",value:tel,onChange:e=>setTel(e.target.value)}),
-              h(RvBorcUyari,{borclar, ad, tel, kulId}),
+              h(RvBorcUyari,{borclar, ad, tel, kulId, onBorcKapat}),
               ayniTelFarkli.length>0 && div({style:{marginTop:8,padding:"8px 11px",borderRadius:10,background:"rgba(10,132,255,.08)",border:"1px solid rgba(10,132,255,.25)",fontSize:12.5,color:"var(--tx)",lineHeight:1.45}},
                 "ℹ Bu telefonla aynı gün başka kişinin randevusu da var: "+ayniTelFarkli.map(x=>x.musteriAd+" "+x.saat).join(", ")+". Ayrı randevu olarak eklenecek.")
             ),
-            mod==="ertele" && rv && h(RvBorcUyari,{borclar, ad:rv.musteriAd||"", tel:rv.tel||"", kulId}),
+            mod==="ertele" && rv && h(RvBorcUyari,{borclar, ad:rv.musteriAd||"", tel:rv.tel||"", kulId, onBorcKapat}),
             div({style:etiket},mod==="ertele"?"Yeni tarih":"Tarih"),
             h("input",{className:"fi",type:"date",value:tarih,onChange:e=>setTarih(e.target.value)}),
             div({style:etiket},mod==="ertele"?"Yeni saat":"Saat"),
@@ -21736,6 +21767,18 @@ if(DB) dbUpsertAyar("tema",tema);
     setKayitForm({..._y.kayit, hizler:hz, urunler:ur,
       hizKK:0, hizIB:0, hizNK:hz.reduce((a,x)=>a+toN(x&&x.fnk),0), uKK:0, uIB:0, uNK:ur.reduce((a,x)=>a+toN(x&&x.fnk),0),
       musteri:b.musteri, tel:b.tel, tarih:b.islemTarihi||TODAY(), _borcDuzenleId:String(b.id)});
+  };
+  // Randevu formundan: müşteri borcunu daha önce ödemiş ama kapatılması unutulmuş → seçilen ödeme tarihiyle "ödendi" yapılır.
+  // Kayıt açılmaz, hiçbir hesaba eklenmez (borcKayitsizKapat ile aynı mantık). Yalnızca kendi borcu kapatılabilir.
+  const borcUnutulanKapat = (b, odemeTarihi) => {
+    if(!b || !kul || String(b.staffId)!==String(kul.id)){ showToast("Bu borç başka bir personele ait","uy"); return false; }
+    const guncel = (borcDurum.liste||[]).find(x=>x && String(x.id)===String(b.id));
+    if(!guncel || guncel.durum!=="acik" || borcKayitVarMi(b.id) || borcIslemRef.current.has("ode:"+b.id)){ showToast("Bu borç zaten kapatılmış","uy"); return false; }
+    borcIslemRef.current.add("ode:"+b.id);
+    borcGuncelle(b.id,{durum:"odendi", odemeTarihi:odemeTarihi||TODAY(), odemeGirisTarihi:TODAY(), odemeSaat:SAAT(), kayitId:"", kayitAcilmadi:true,
+      odenenTutar:toN(b.tutar), unutulanKapatma:true});
+    showToast((b.musteri||"Müşteri")+" — borç "+fmtT(odemeTarihi||TODAY())+" tarihinde ödendi olarak kapatıldı","ba");
+    return true;
   };
   const borcOdemeAlindi = (b) => { if(b && b.elle) setAlacakOdemeSor(b); else borcTahsilatAc(b); };
   const borcSil = (b) => {
@@ -25188,7 +25231,7 @@ if(DB) dbUpsertAyar("tema",tema);
     ),
 
     // Kayit formu
-    rvModal&&h(RvFormModal,{key:(rvModal.rv&&rvModal.rv.id||"yeni")+rvModal.mod,mod:rvModal.mod,rv:rvModal.rv,varsayilan:rvModal.varsayilan,mevcutlar:rvBenim,borclar:rvBorcListesi(),musteriDB:sekKisit("musteriGecmisi")?[]:musteriDB,kulId:kul&&kul.id,
+    rvModal&&h(RvFormModal,{key:(rvModal.rv&&rvModal.rv.id||"yeni")+rvModal.mod,mod:rvModal.mod,rv:rvModal.rv,varsayilan:rvModal.varsayilan,mevcutlar:rvBenim,borclar:rvBorcListesi(),onBorcKapat:borcUnutulanKapat,musteriDB:sekKisit("musteriGecmisi")?[]:musteriDB,kulId:kul&&kul.id,
       onKapat:()=>setRvModal(null),
       onKaydet:f=>rvModal.mod==="yeni"?rvEkle(f):rvModal.mod==="duzenle"?rvDuzenle(rvModal.rv,f):rvErtele(rvModal.rv,f),
       onIptalOnay:n=>rvIptal(rvModal.rv,n)}),
