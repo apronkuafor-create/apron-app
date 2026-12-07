@@ -26150,10 +26150,40 @@ if(DB) dbUpsertAyar("tema",tema);
               // Paylaşım menüsü: onaylı fotoğraf varsa fotoğrafla, yoksa APRON logosuyla birlikte gönderir
               const paylasimDestekli = typeof navigator!=="undefined" && !!navigator.share && !!navigator.canShare;
               if(paylasimDestekli && fotoEkli) sonFoto.hepsi.forEach((x,i)=>paylasimDosyasi(x.u, "son-sac-kesimi-"+(i+1)));
+              // Aynı müşterinin gönderilmemiş BAŞKA hatırlatması (ör. hatırlatma gününden önce tekrar gelip yeni hatırlatma planlandıysa)
+              // ve bu hatırlatmanın konusu olan kesimden sonraki son ziyareti — karar verirken görünsün
+              const digerHatlar = (hatirlatmalar||[]).filter(x=>x && String(x.id)!==String(h2.id) && !x.gonderildi && ayniMusteriHat(x, h2.musteriAd, h2.tel, h2.staffId))
+                .sort((a,b)=>String(a.gonderiTarih||"").localeCompare(String(b.gonderiTarih||"")));
+              const _adN = normText(String(h2.musteriAd||"").trim()), _telA = telAnahtar(h2.tel);
+              const sonZiyaret = [...(records||[]),...(gecmis||[]),...(bekleyen||[])].filter(r=>r && r.tarih && String(r.staffId)===String(h2.staffId)
+                  && normText(String(r.musteri||"").trim())===_adN && (!_telA || !telAnahtar(r.tel) || telAnahtar(r.tel)===_telA))
+                .map(r=>r.tarih).sort().pop() || "";
+              const sonradanGeldi = !!(sonZiyaret && hizmetTarihiStr && sonZiyaret > hizmetTarihiStr);
+              const gunFarki = t => Math.round((new Date(t+"T12:00:00") - new Date(TODAY()+"T12:00:00"))/86400000);
+              const yeniHatKutusu = (digerHatlar.length>0 || sonradanGeldi) && div({"data-t":"hat-yeni-bilgi",style:{flex:"1 1 260px",maxWidth:460,minWidth:0,
+                  background:"rgba(255,149,0,.08)",border:"1px solid rgba(255,149,0,.35)",borderRadius:10,padding:"8px 11px",fontSize:12.5,lineHeight:1.5}},
+                div({style:{fontWeight:700,color:"#b86e00",marginBottom:3}},
+                  digerHatlar.length>0 ? "⚠ Bu müşterinin yeni bir hatırlatması daha var" : "ℹ Müşteri bu hatırlatmadan sonra tekrar geldi"),
+                sonZiyaret && div({style:{color:"var(--tx)"}},"Son ziyaret: ",h("b",null,fmtT(sonZiyaret)),
+                  sonradanGeldi ? h("span",{style:{color:"var(--mu)"}}," · bu hatırlatmadaki kesimden ("+fmtT(hizmetTarihiStr)+") sonra") : null),
+                digerHatlar.slice(0,2).map(x=>{ const gf = x.gonderiTarih ? gunFarki(x.gonderiTarih) : null;
+                  return div({key:x.id,style:{color:"var(--tx)"}},"Planlanan hatırlatma: ",h("b",null,fmtT(x.gonderiTarih)),
+                    gf!==null ? h("span",{style:{color:"var(--mu)"}}," · "+(gf>0?gf+" gün sonra":gf===0?"bugün":(-gf)+" gün önce vadesi geldi")) : null,
+                    x.hizmetTarihi ? h("span",{style:{color:"var(--mu)"}}," · kesim "+fmtT(x.hizmetTarihi)) : null); }),
+                digerHatlar.length>2 && div({style:{color:"var(--mu)"}},"+"+(digerHatlar.length-2)+" hatırlatma daha"),
+                div({style:{color:"var(--mu)",fontSize:11.5,marginTop:3}},
+                  digerHatlar.length>0 ? "Bu eski hatırlatmayı gönderebilir ya da \"Hatırlatmaktan Vazgeç\" ile kapatabilirsiniz; yenisi kendi gününde gelir."
+                    : "Gerekirse \"Hatırlatmaktan Vazgeç\" ile kapatabilirsiniz.")
+              );
               return div({key:h2.id,style:{background:"var(--bg3)",borderRadius:9,padding:"10px 12px",marginBottom:8}},
-                div({style:{fontSize:15,color:"var(--tx)",fontWeight:500,marginBottom:4}},"💇 "+h2.musteriAd),
-                h2.tel&&div({style:{fontSize:13,color:"#5a7a9a",marginBottom:4}},"📞 "+h2.tel+(telKayittan?" · müşteri kaydından":"")),
-                div({style:{fontSize:12,color:"var(--mu)",marginBottom:6}},"Hatırlatma: "+fmtT(h2.gonderiTarih)),
+                div({style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:10,flexWrap:"wrap",marginBottom:6}},
+                  div({style:{minWidth:0}},
+                    div({style:{fontSize:15,color:"var(--tx)",fontWeight:500,marginBottom:4}},"💇 "+h2.musteriAd),
+                    h2.tel&&div({style:{fontSize:13,color:"#5a7a9a",marginBottom:4}},"📞 "+h2.tel+(telKayittan?" · müşteri kaydından":"")),
+                    div({style:{fontSize:12,color:"var(--mu)"}},"Hatırlatma: "+fmtT(h2.gonderiTarih))
+                  ),
+                  yeniHatKutusu
+                ),
                 otoDurum&&div({style:{fontSize:12,fontWeight:600,color:otoDurum.renk,marginBottom:6,lineHeight:1.4}},otoDurum.metin),
                 div({style:{fontSize:13,color:"#7a9aba",background:"rgba(37,99,168,.05)",
                   borderRadius:7,padding:"7px 9px",marginBottom:8,lineHeight:1.5,whiteSpace:"pre-line"}},
