@@ -19551,6 +19551,7 @@ function App() {
   const [musteriAraP, setMusteriAraP] = useState(""); // personel → Müşterilerim araması
   const [musteriAraY, setMusteriAraY] = useState(""); // yönetici → Listeler → Müşteriler araması
   const [hatSablonSecim, setHatSablonSecim] = useState({}); // hatırlatma id → seçili mesaj metni
+  const [hatErtele, setHatErtele] = useState(null);         // ertelenecek hatırlatma {h, tarih}
   const [hatFotoSecim, setHatFotoSecim] = useState({}); // hatırlatma id → fotoğraf eklensin mi (personelin bu gönderim için seçimi)
   useFotoDeposu(); // müşteri/ziyaret fotoğrafları değişince (başka cihaz dahil) ekran güncellensin
   const [devDB, setDevDB]             = useState({});
@@ -26106,7 +26107,7 @@ if(DB) dbUpsertAyar("tema",tema);
         const bugunHat = TODAY();
         const bekleyenHat = (hatirlatmalar||[]).filter(h=>String(h.staffId)===String(kul.id)&&!h.gonderildi&&h.gonderiTarih<=bugunHat);
         // Gönderime hazır (vadesi gelen) hatırlatma kartları — "Hatırlatmalarım > Vadesi Gelen" sekmesinde gösterilir
-        const hatGonderKartlari = (liste) => (liste||[]).map(h2Ham=>{
+        const hatGonderKartlari = (liste) => [...(liste||[]).map(h2Ham=>{
               // Hatırlatmada telefon yoksa: hatırlatmanın sahibi personelin KENDİ müşteri kaydından (tek ve tam ad eşleşmesi) bulunur.
               // Gönderilince numara hatırlatmaya da yazılır.
               const telKayittan = !h2Ham.tel ? kayitliTelBul(h2Ham.musteriAd, h2Ham.staffId, musteriDB, [records,gecmis,bekleyen]) : "";
@@ -26204,11 +26205,64 @@ if(DB) dbUpsertAyar("tema",tema);
                   btn({style:{padding:"9px 12px",borderRadius:8,
                     background:"transparent",border:"1px solid var(--br)",
                     color:"var(--di)",fontSize:13,cursor:"pointer"},
+                    onClick:()=>{ const y=new Date(TODAY()+"T12:00:00"); y.setDate(y.getDate()+1); setHatErtele({h:h2, tarih:isoTarih(y)}); }},
+                    "📅 Ertele"),
+                  btn({style:{padding:"9px 12px",borderRadius:8,
+                    background:"transparent",border:"1px solid var(--br)",
+                    color:"var(--di)",fontSize:13,cursor:"pointer"},
                     onClick:gonderildiIsaretle},
-                    "Atla")
+                    "Hatırlatmaktan Vazgeç")
                 )
               );
-});
+}),
+          // ── Hatırlatmayı ertele: seçilen güne taşınır, o gün yeniden "Vadesi Gelen"e düşer ──
+          hatErtele && h(React.Fragment,{key:"hat-ertele"}, ReactDOM.createPortal(
+            (()=>{
+              const ht = hatErtele.h;
+              const ileri = n => { const d=new Date(TODAY()+"T12:00:00"); d.setDate(d.getDate()+n); return isoTarih(d); };
+              const ileriAy = () => { const d=new Date(TODAY()+"T12:00:00"); d.setMonth(d.getMonth()+1); return isoTarih(d); };
+              const secenekler = [["Yarın",ileri(1)],["3 gün sonra",ileri(3)],["1 hafta sonra",ileri(7)],["2 hafta sonra",ileri(14)],["1 ay sonra",ileriAy()]];
+              const uzun = t => { try{ return new Date(t+"T12:00:00").toLocaleDateString("tr-TR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}); }catch(e){ return t; } };
+              const gecerli = !!hatErtele.tarih && hatErtele.tarih > TODAY();
+              const kaydet = () => {
+                if(!gecerli){ showToast("İleri bir tarih seçin","uy"); return; }
+                const yeniT = hatErtele.tarih;
+                setHatirlatmalar(p=>p.map(x=>x.id===ht.id?{...x,tel:x.tel||ht.tel||"",gonderiTarih:yeniT}:x));
+                dbUpsert("hatirlatmalar",{...ht,gonderiTarih:yeniT},"isletme_id,id");
+                setHatErtele(null);
+                showToast((ht.musteriAd||"Hatırlatma")+" — "+fmtT(yeniT)+" tarihine ertelendi","ba");
+              };
+              return div({style:{position:"fixed",inset:0,zIndex:9990,background:"rgba(0,0,0,.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box"},
+                onClick:e=>{ if(e.target===e.currentTarget) setHatErtele(null); }},
+                div({"data-t":"hat-ertele",style:{background:"var(--bg2)",borderRadius:16,width:"100%",maxWidth:420,boxShadow:"0 20px 60px rgba(0,0,0,.3)",overflow:"hidden"}},
+                  div({style:{padding:"18px 20px 12px",borderBottom:"1px solid var(--br)"}},
+                    div({style:{fontSize:17,fontWeight:700,color:"var(--tx)"}},"📅 Hatırlatmayı Ertele"),
+                    div({style:{fontSize:13,color:"var(--mu)",marginTop:4}},"💇 "+(ht.musteriAd||"")+" · şu an: "+fmtT(ht.gonderiTarih))
+                  ),
+                  div({style:{padding:"14px 20px"}},
+                    div({style:{fontSize:12,fontWeight:700,color:"var(--mu)",letterSpacing:1,textTransform:"uppercase",marginBottom:8}},"Hangi güne erteleyelim?"),
+                    div({style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:12}},
+                      secenekler.map(([lb,t])=>{ const on=hatErtele.tarih===t; return btn({key:lb,"data-t":"ertele-secenek",type:"button",
+                        onClick:()=>setHatErtele(o=>({...o,tarih:t})),
+                        style:{padding:"8px 12px",borderRadius:20,fontSize:13,fontWeight:600,cursor:"pointer",
+                          border:"1.5px solid "+(on?"#0071E3":"var(--br)"),background:on?"rgba(0,113,227,.10)":"var(--bg2)",color:on?"#0071E3":"var(--tx)"}},lb); })),
+                    div({style:{fontSize:12,color:"var(--mu)",marginBottom:4}},"veya takvimden seçin:"),
+                    h("input",{type:"date",className:"fi","data-t":"ertele-tarih",min:ileri(1),value:hatErtele.tarih||"",
+                      style:{width:"100%",boxSizing:"border-box",margin:0},
+                      onChange:e=>{ const v=e.target.value; setHatErtele(o=>({...o,tarih:v})); }}),
+                    div({style:{fontSize:13,fontWeight:600,color:gecerli?"#0071E3":"#e06060",marginTop:10}},
+                      gecerli ? "Yeni tarih: "+uzun(hatErtele.tarih) : "Bugünden sonraki bir gün seçin")
+                  ),
+                  div({style:{padding:"12px 20px 16px",borderTop:"1px solid var(--br)",display:"flex",gap:10}},
+                    btn({style:{flex:1,padding:"12px 0",borderRadius:10,border:"1px solid var(--br)",background:"var(--bg3)",color:"var(--mu)",fontSize:14,cursor:"pointer"},
+                      onClick:()=>setHatErtele(null)},"Vazgeç"),
+                    btn({"data-t":"ertele-kaydet",style:{flex:2,padding:"12px 0",borderRadius:10,border:"none",background:"#0071E3",color:"#fff",fontSize:14,fontWeight:700,cursor:"pointer",opacity:gecerli?1:.5},
+                      onClick:kaydet},"Ertele")
+                  )
+                )
+              );
+            })(), document.body))
+        ];
         return div({className:"pg"},
           // ── Devir Bildirimleri Banner ──
           benimDevirBildirimlerim.length>0&&div({style:{
