@@ -19198,7 +19198,36 @@ const rvAyniKisi = (ad, tel, x) => {
 };
 
 // ── Randevu ekleme / düzenleme / erteleme / iptal penceresi ────────────────
-function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId, onKaydet, onIptalOnay, onKapat}){
+// Randevu formunda: müşterinin ödenmemiş borcu varsa hatırlatma kutusu (kaydı engellemez)
+function RvBorcUyari({borclar, ad, tel, kulId}){
+  if(!Array.isArray(borclar) || !borclar.length || !String(ad||"").trim()) return null;
+  const esles = borclar.filter(b=>b && b.durum==="acik" && rvAyniKisi(ad, tel, {musteriAd:b.musteri||"", tel:b.tel||""}))
+    .sort((a,b)=>String(a.islemTarihi||"").localeCompare(String(b.islemTarihi||"")));
+  if(!esles.length) return null;
+  const toplam = esles.reduce((t,b)=>t+toN(b.tutar),0);
+  const gunFark = t => { try{ return Math.max(0, Math.round((new Date(TODAY()+"T12:00:00")-new Date(String(t||TODAY()).slice(0,10)+"T12:00:00"))/86400000)); }catch(e){ return 0; } };
+  return div({"data-t":"rv-borc-uyari",style:{marginTop:10,padding:"10px 12px",borderRadius:12,background:"#FFF6F0",border:"1.5px solid #F4B183",lineHeight:1.45}},
+    div({style:{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8}},
+      div({style:{fontSize:13.5,fontWeight:800,color:"#B5531A"}},"💳 Bu müşterinin ödenmemiş borcu var"),
+      div({style:{fontSize:15,fontWeight:800,color:"#B5531A",whiteSpace:"nowrap"}},fmt(toplam))),
+    esles.map(b=>{
+      const k = b.kayit||{};
+      const kalemler = [...(k.hizler||[]).map(x=>x&&(x.n||x.ad)).filter(Boolean), ...(k.urunler||[]).map(u=>u&&(u.a||u.urunAd)).filter(Boolean)];
+      const g = gunFark(b.islemTarihi);
+      const baskasi = kulId && String(b.staffId||"")!==String(kulId);
+      return div({key:b.id,style:{marginTop:7,paddingTop:7,borderTop:"1px solid rgba(181,83,26,.15)",fontSize:12.5,color:"#4a4a4f"}},
+        div({style:{display:"flex",justifyContent:"space-between",gap:8}},
+          span(null,"📅 ",h("b",null,fmtT(b.islemTarihi)),span({style:{color:g>=7?"#c0392b":"#8a5a3c",fontWeight:g>=7?700:500}}," · "+(g>0?g+" gün önce":"bugün"))),
+          h("b",{style:{color:"#B5531A",whiteSpace:"nowrap"}},fmt(toN(b.tutar)))),
+        kalemler.length>0 && div({style:{marginTop:2}},kalemler.join(", ")),
+        b.elle && b.aciklama && div({style:{marginTop:2}},"✍️ "+b.aciklama),
+        (baskasi || !kulId) && b.staffAd && div({style:{marginTop:2,color:"#8a5a3c"}},"İşlemi yapan: "+b.staffAd)
+      );
+    }),
+    div({style:{fontSize:11.5,color:"#8a5a3c",marginTop:8}},"Müşteri ödeme yaparken bu borcu da hatırlatın.")
+  );
+}
+function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId, onKaydet, onIptalOnay, onKapat, borclar}){
   const bas = rv || varsayilan || {};
   const [ad,setAd]       = React.useState(mod==="yeni" ? "" : (rv&&rv.musteriAd)||"");
   const [tel,setTel]     = React.useState((rv&&rv.tel)||"");
@@ -19307,9 +19336,11 @@ function RvFormModal({mod, rv, varsayilan, baslikEk, mevcutlar, musteriDB, kulId
                     m.tel && div({style:{fontSize:12,color:"var(--mu)"}},"📞 "+m.tel))))),
               div({style:etiket},"Telefon (isteğe bağlı)"),
               h("input",{className:"fi",type:"tel",inputMode:"tel",placeholder:"05xx xxx xx xx",value:tel,onChange:e=>setTel(e.target.value)}),
+              h(RvBorcUyari,{borclar, ad, tel, kulId}),
               ayniTelFarkli.length>0 && div({style:{marginTop:8,padding:"8px 11px",borderRadius:10,background:"rgba(10,132,255,.08)",border:"1px solid rgba(10,132,255,.25)",fontSize:12.5,color:"var(--tx)",lineHeight:1.45}},
                 "ℹ Bu telefonla aynı gün başka kişinin randevusu da var: "+ayniTelFarkli.map(x=>x.musteriAd+" "+x.saat).join(", ")+". Ayrı randevu olarak eklenecek.")
             ),
+            mod==="ertele" && rv && h(RvBorcUyari,{borclar, ad:rv.musteriAd||"", tel:rv.tel||"", kulId}),
             div({style:etiket},mod==="ertele"?"Yeni tarih":"Tarih"),
             h("input",{className:"fi",type:"date",value:tarih,onChange:e=>setTarih(e.target.value)}),
             div({style:etiket},mod==="ertele"?"Yeni saat":"Saat"),
@@ -19374,7 +19405,7 @@ const RV_SEHVEN = "Sehven oluşturuldu"; // bu nedenle "iptal" edilen randevu ip
 const rvGorunur = r => !!r && r.durum!=="silindi"; // silinmiş randevu: eşitleme için listede kalır (silme kaydı), hiçbir ekranda/sayımda görünmez
 const RV_VARSAYILAN_SURE = 30; // süresi girilmemiş randevular bu kadar dakika dolu sayılır
 const rvDk = t => { const a=String(t||"0:0").split(":"); return (+a[0]||0)*60+(+a[1]||0); };
-function RvGenelTakvim({personeller, rvOf, devDB, onAta, onYenile, serit}){
+function RvGenelTakvim({personeller, rvOf, devDB, onAta, onYenile, serit, borclar}){
   const bg=TODAY();
   const [tarih,setTarih]=React.useState(bg);
   const [sure,setSure]=React.useState(RV_VARSAYILAN_SURE);
@@ -19427,7 +19458,7 @@ function RvGenelTakvim({personeller, rvOf, devDB, onAta, onYenile, serit}){
                 div({style:{flex:1,minWidth:0,fontWeight:700,fontSize:14.5,color:"var(--tx)"}},p.ad,div({style:{fontWeight:500,color:"var(--di)",fontSize:12,marginTop:1}},"Bu saat boş")),
                 btn({onClick:()=>setAta({p,saat:slot}),style:{background:"#1a56a8",color:"#fff",fontWeight:700,fontSize:12.5,borderRadius:10,padding:"8px 12px",border:"none",cursor:"pointer"}},"Randevu ver"))))
           : div({style:{fontSize:12,color:"var(--di)",textAlign:"center",padding:"2px 0 4px"}},"Müşterinin istediği saate dokunun; boş personeller burada görünür.")),
-      ata&&h(RvFormModal,{key:"ata"+ata.p.id+ata.saat,mod:"yeni",varsayilan:{tarih,saat:ata.saat,sureDk:sure},baslikEk:ata.p.ad,mevcutlar:rvOf(ata.p.id),musteriDB:[],kulId:"",
+      ata&&h(RvFormModal,{key:"ata"+ata.p.id+ata.saat,mod:"yeni",varsayilan:{tarih,saat:ata.saat,sureDk:sure},baslikEk:ata.p.ad,mevcutlar:rvOf(ata.p.id),musteriDB:[],kulId:"",borclar,
         onKapat:()=>setAta(null),onIptalOnay:()=>{},
         onKaydet:f=>{ onAta(ata.p,f); setAta(null); setSlot(null); }})
     );
@@ -19470,7 +19501,7 @@ function RvGenelTakvim({personeller, rvOf, devDB, onAta, onYenile, serit}){
             d.tip==="bos"&&btn({onClick:()=>setAta({p,saat:slot}),style:{padding:"9px 16px",borderRadius:10,border:"none",background:"#0071E3",color:"#fff",fontSize:13,fontWeight:700,cursor:"pointer"}},"Ata"));
         }),
         div({className:"btn-r",style:{marginTop:14}},btn({className:"btn-i",onClick:()=>setSlot(null)},"Kapat")))),
-    ata&&h(RvFormModal,{key:"ata"+ata.p.id+ata.saat,mod:"yeni",varsayilan:{tarih,saat:ata.saat,sureDk:sure},baslikEk:ata.p.ad,mevcutlar:rvOf(ata.p.id),musteriDB:[],kulId:"",
+    ata&&h(RvFormModal,{key:"ata"+ata.p.id+ata.saat,mod:"yeni",varsayilan:{tarih,saat:ata.saat,sureDk:sure},baslikEk:ata.p.ad,mevcutlar:rvOf(ata.p.id),musteriDB:[],kulId:"",borclar,
       onKapat:()=>setAta(null),onIptalOnay:()=>{},
       onKaydet:f=>{ onAta(ata.p,f); setAta(null); setSlot(null); }})
   );
@@ -21531,9 +21562,10 @@ if(DB) dbUpsertAyar("tema",tema);
   // Diğer personellerin "borc_<id>" kayıtları yalnızca OKUNUR; bu cihaz onlara asla yazmaz → çakışma/ezme olmaz.
   // Ödemeyi yalnızca kaydı giren personel alır; ödenince/silinince bir sonraki yenilemede buradan kalkar.
   const [bagliBorclar, setBagliBorclar] = useState([]);
+  const [digerAcikBorclar, setDigerAcikBorclar] = useState([]); // diğer personellerin açık borçları (yalnız okunur; randevu formunda borç hatırlatması için)
   const _borcPersAnahtar = (personeller||[]).filter(p=>p && p.rol==="personel").map(p=>String(p.id)).sort().join(",");
   useEffect(()=>{
-    setBagliBorclar([]);
+    setBagliBorclar([]); setDigerAcikBorclar([]);
     if(!kul || !DB) return;
     const sid=String(kul.id); let bitti=false;
     const ids=_borcPersAnahtar.split(",").filter(x=>x && x!==sid).map(x=>"borc_"+x);
@@ -21542,17 +21574,19 @@ if(DB) dbUpsertAyar("tema",tema);
       try{
         const {data,error}=await DB.from("ayarlar").select("id,deger").in("id",ids);
         if(bitti || error || !Array.isArray(data)) return; // okunamazsa eski liste korunur
-        const l=[];
+        const l=[], hepsi=[];
         data.forEach(row=>{
           const sahip=String(row.id).replace(/^borc_/,"");
           const liste=row.deger && Array.isArray(row.deger.liste) ? row.deger.liste : [];
           // Birden fazla kopya olabilir → kapanmış olan kazanır (borcBirlestir kuralı)
           borcBirlestir([], liste).forEach(b=>{
+            if(b && b.durum==="acik" && String(b.staffId)===sahip && sahip!==sid) hepsi.push(b);
             if(b && b.durum==="acik" && String(b.staffId)===sahip && sahip!==sid && b.kayit && String(b.kayit.anaPersonelId||"")===sid) l.push(b);
           });
         });
         l.sort((a,b)=>String(a.islemTarihi||"").localeCompare(String(b.islemTarihi||"")));
         setBagliBorclar(l);
+        setDigerAcikBorclar(hepsi);
       }catch(e){}
     };
     yukle();
@@ -21567,6 +21601,11 @@ if(DB) dbUpsertAyar("tema",tema);
     if(!kul || borcDurum.sid!==String(kul.id)) return [];
     return (borcDurum.liste||[]).filter(b=>b && b.durum==="acik" && String(b.staffId)===String(kul.id) && !borcKayitVarMi(b.id))
       .sort((a,b)=>String(a.islemTarihi||"").localeCompare(String(b.islemTarihi||"")) || (a.olusturma||0)-(b.olusturma||0));
+  };
+  const rvBorcListesi = () => {
+    const m = {};
+    [...borcAcikListe(), ...(digerAcikBorclar||[])].forEach(b=>{ if(b && b.id!=null && b.durum==="acik") m[String(b.id)] = b; });
+    return Object.values(m);
   };
   const borcGuncelle = (id, patch) => setBorcDurum(p=>({...p, liste:(p.liste||[]).map(b=>b && String(b.id)===String(id) ? {...b, ...patch, guncelleme:Math.max(Date.now(),(b.guncelleme||0)+1)} : b)}));
   // Ödemesiz kayıt → Borçlar (stok, IBAN bildirimi, ön sipariş, müşteri havuzu: HİÇBİRİ çalışmaz)
@@ -22356,7 +22395,7 @@ if(DB) dbUpsertAyar("tema",tema);
         !yoneticiAslinda&&btn({className:"gsbtn",style:{flexShrink:0},onClick:cikis},"Çıkış")),
       // Tek sekme: Personeller. Sayfanın en üstünde yatay boş-saat şeridi.
       div({className:"atabs"},div({className:"atab a"},"Personeller")),
-      h(RvGenelTakvim,{serit:true,personeller:tum,rvOf:sekRvOf,devDB,onAta:sekRvAta,onYenile:sekRvYukle}),
+      h(RvGenelTakvim,{serit:true,personeller:tum,rvOf:sekRvOf,devDB,onAta:sekRvAta,onYenile:sekRvYukle,borclar:rvBorcListesi()}),
       div({style:{padding:"16px 14px 40px",maxWidth:560,margin:"0 auto"}},
         div(null,
         div({style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}},
@@ -25149,7 +25188,7 @@ if(DB) dbUpsertAyar("tema",tema);
     ),
 
     // Kayit formu
-    rvModal&&h(RvFormModal,{key:(rvModal.rv&&rvModal.rv.id||"yeni")+rvModal.mod,mod:rvModal.mod,rv:rvModal.rv,varsayilan:rvModal.varsayilan,mevcutlar:rvBenim,musteriDB:sekKisit("musteriGecmisi")?[]:musteriDB,kulId:kul&&kul.id,
+    rvModal&&h(RvFormModal,{key:(rvModal.rv&&rvModal.rv.id||"yeni")+rvModal.mod,mod:rvModal.mod,rv:rvModal.rv,varsayilan:rvModal.varsayilan,mevcutlar:rvBenim,borclar:rvBorcListesi(),musteriDB:sekKisit("musteriGecmisi")?[]:musteriDB,kulId:kul&&kul.id,
       onKapat:()=>setRvModal(null),
       onKaydet:f=>rvModal.mod==="yeni"?rvEkle(f):rvModal.mod==="duzenle"?rvDuzenle(rvModal.rv,f):rvErtele(rvModal.rv,f),
       onIptalOnay:n=>rvIptal(rvModal.rv,n)}),
