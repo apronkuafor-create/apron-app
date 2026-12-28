@@ -1463,9 +1463,39 @@ const hatSonrakiSablon = (h2, i) => {
   if(son!==undefined && j===son && n>2) j = (j+1) % n;
   return j;
 };
+// ── Hatırlatmanın konusu olan hizmet ──
+// Saç kesimi hatırlatmaları tip:"sacKesimi" (eski kayıtların hepsi böyledir). Saç kesimi dışındaki bir hizmet için
+// kurulan hatırlatmada hizmet adı tip alanında saklanır: tip:"hz:Sakal Traşı" (tabloya yeni sütun gerekmez).
+const hatSacKesimiMi = ad => /sac kesim/.test(normText(ad));
+const hatTipBul = hizmetAd => (!String(hizmetAd||"").trim() || hatSacKesimiMi(hizmetAd)) ? "sacKesimi" : "hz:"+String(hizmetAd).trim();
+const hatHizmetAdi = h2 => { const t=String((h2&&h2.tip)||""); return t.indexOf("hz:")===0 ? t.slice(3) : "Saç Kesimi"; };
+const hatTipNorm = t => { t=String(t||""); return t.indexOf("hz:")===0 ? "hz:"+normText(t.slice(3)) : "sacKesimi"; };
+const hatAyniHizmet = (h2, tip) => hatTipNorm(h2&&h2.tip)===hatTipNorm(tip);
+const hatFotoSatiri = h2 => hatTipNorm(h2&&h2.tip)==="sacKesimi" ? HAT_FOTO_SATIRI : "📸 Son ziyaretiniz";
+const _hzKucuk = ad => String(ad||"").trim().toLocaleLowerCase("tr-TR");
+const HAT_GENEL_GOVDELER = [
+  v => `✨ Son ${v.hz} işleminizin üzerinden ${v.gun} gün geçti (${v.tarih}).\n💈 Yeni ${v.hz} zamanınızın geldiğini hatırlatmak isteriz.`,
+  v => `✨ ${v.tarih} tarihindeki ${v.hz} işleminizden bu yana ${v.gun} gün geçti.\n💈 ${v.Hz} zamanınızın yaklaştığını hatırlatmak isteriz.`,
+  v => `🗓️ Son ${v.hz} işleminizi ${v.tarih} tarihinde yapmıştık; aradan ${v.gun} gün geçti.\n✨ Tazelenme zamanınızın geldiğine dair küçük bir hatırlatmadır.`,
+  v => `🗓️ Son ziyaretinizin üzerinden ${v.gun} gün geçti (${v.tarih}).\n💈 ${v.Hz} için sizi yeniden bekliyoruz.`,
+];
+// Kayıt anında saklanan (yedek) metin — gönderimde gün sayısı yeniden hesaplanır
+const hatKayitMesaji = (musteri, hizmetAd, tarihStr, gun) => hatSacKesimiMi(hizmetAd)||!String(hizmetAd||"").trim()
+  ? hatSelamBaslik(musteri)+"\n\nSon saç kesiminizi "+fmtT(tarihStr)+" tarihinde yapmıştık. Üzerinden "+gun+" gün geçti. Saç kesimi zamanınızın geldiğini hatırlatmak isteriz.\n\n*APRON BUSINESS*"
+  : hatSelamBaslik(musteri)+"\n\nSon "+_hzKucuk(hizmetAd)+" işleminizi "+fmtT(tarihStr)+" tarihinde yapmıştık. Üzerinden "+gun+" gün geçti. Yeni "+_hzKucuk(hizmetAd)+" zamanınızın geldiğini hatırlatmak isteriz.\n\n*APRON BUSINESS*";
 // Mesaj metnini üretir; tarih/gün bilinmiyorsa (çok eski kayıt) orijinal mesaj kullanılır
 const hatMesajUret = (h2, idx, {hizmetTarihi, isletmeAd, ustaAd}) => {
-  if(!hizmetTarihi || (h2.tip && h2.tip!=="sacKesimi")) return null;
+  if(!hizmetTarihi) return null;
+  if(hatTipNorm(h2&&h2.tip)!=="sacKesimi"){
+    // Saç kesimi dışındaki hizmet: aynı açılış cümleleri, hizmete göre gövde
+    const bas = new Date(hizmetTarihi+"T12:00:00"), bugun = new Date(TODAY()+"T12:00:00");
+    const gun = Math.max(1, Math.round((bugun-bas)/86400000));
+    const ad = adBicim(h2.musteriAd) || "Misafirimiz";
+    const n = HAT_ACILISLAR.length, i = ((idx%n)+n)%n;
+    const hzAd = hatHizmetAdi(h2);
+    const v = {ad, tarih:fmtT(hizmetTarihi), gun, hz:_hzKucuk(hzAd), Hz:hzAd};
+    return `${hatSelamBaslik(v.ad)}\n\n_${HAT_ACILISLAR[i]}_\n\n${HAT_GENEL_GOVDELER[i % HAT_GENEL_GOVDELER.length](v)}\n\n${_hatImza("APRON BUSINESS")}`;
+  }
   const bas = new Date(hizmetTarihi+"T12:00:00"), bugun = new Date(TODAY()+"T12:00:00");
   const gun = Math.max(1, Math.round((bugun-bas)/86400000));
   const ad = adBicim(h2.musteriAd) || "Misafirimiz";
@@ -14202,6 +14232,8 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
   const [fotoAlanAcik, setFotoAlanAcik] = useState(false); // fotoğraf alanı varsayılan kapalı; başlığa dokununca açılır
   const [ziyaretFoto, setZiyaretFoto] = useState(()=> (ilk?.id && ziyaretFotoAl(ilk.id)) || (ilk?._borcId && !ilk?.id && ziyaretFotoAl(ilk._borcId)) || (ilk?._borcDuzenleId && !ilk?.id && ziyaretFotoAl(ilk._borcDuzenleId)) || {o:{},s:{},g:false});
   const [mevcutHatirlatma, setMevcutHatirlatma] = useState(null);
+  const [hatHizmet, setHatHizmet] = useState("");          // saç kesimi yoksa: hatırlatmanın konusu olan hizmet
+  const [hatHizmetSor, setHatHizmetSor] = useState(false); // "Hangi hizmet ile ilgili?" penceresi
   const [hatirlatmaUyari, setHatirlatmaUyari] = useState(false);
   const [hatirlatmaGun, setHatirlatmaGun] = useState("20"); // kaç gün sonra gönderilsin (müşterinin ortalama ziyaret aralığı; yoksa 20)
   // ── Müşterinin ortalama ziyaret aralığı ──
@@ -14751,7 +14783,12 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
     }
   };
 
-  const kaydet = () => {
+  // Hatırlatmanın konusu: seçilen hizmetlerde saç kesimi varsa saç kesimi; yoksa kullanıcının seçtiği hizmet
+  const _hatHizAdlari = [...new Set((hizler||[]).filter(x=>x&&String(x.n||"").trim()).map(x=>String(x.n).trim()))];
+  const _hatSacVar = _hatHizAdlari.some(hatSacKesimiMi);
+  const hatEtkinHizmet = _hatSacVar ? "Saç Kesimi" : (hatHizmet && _hatHizAdlari.includes(hatHizmet) ? hatHizmet : "");
+  const kaydet = (secHz) => {
+    const _secHz = typeof secHz==="string" ? secHz : "";
     // Güvenlik ağı: ileri tarihli kayıt hiçbir şekilde kaydedilemez (alandaki max sınırı aşılsa bile).
     if(formTarih && formTarih>TODAY()){
       showToast("İleri bir tarih seçemezsiniz — Kayıt Tarihi'ni bugün veya geçmiş bir tarihe düzeltin","uy");
@@ -14780,6 +14817,12 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
       setTimeout(()=>urunBolumRef.current?.scrollIntoView({behavior:"smooth",block:"center"}), 50);
       return;
     }
+    // Hatırlatma işaretli ama seçilen hizmetlerde saç kesimi yoksa: hangi hizmet için hatırlatılacağı sorulur
+    if(hatirlatmaSec && setHatirlatmalar && !_secHz && !hatEtkinHizmet && _hatHizAdlari.length){
+      setHatHizmetSor("kaydet");
+      return;
+    }
+    const _hatKonu = _secHz || hatEtkinHizmet || "Saç Kesimi";
     // Manikürist için personel seçimi zorunlu - disabled ile kontrol edildi
     const temizH = hizler.filter(h=>h.n&&toN(h.f)>0);
     const temizU = urunler.filter(u=>u.a&&toN(u.sf)>0&&toN(u.qty)>0).map(u=>{
@@ -14818,8 +14861,8 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
         hizmetTarihi:formTarih||TODAY(), // saç kesiminin gerçek tarihi — gönderim anında doğru gün hesabı için
         gonderiTarih:gonTarih.getFullYear()+"-"+String(gonTarih.getMonth()+1).padStart(2,"0")+"-"+String(gonTarih.getDate()).padStart(2,"0"),
         gonderildi:false,
-        tip:"sacKesimi",
-        mesaj:hatSelamBaslik(musteri)+"\n\nSon saç kesiminizi "+fmtT(formTarih||TODAY())+" tarihinde yapmıştık. Üzerinden "+mesajGunSayisi+" gün geçti. Saç kesimi zamanınızın geldiğini hatırlatmak isteriz.\n\n*APRON BUSINESS*",
+        tip:hatTipBul(_hatKonu),
+        mesaj:hatKayitMesaji(musteri, _hatKonu, formTarih||TODAY(), mesajGunSayisi),
         olusturma:Date.now()
       };
       // Yeni hatırlatmada telefon yoksa, aynı müşterinin (aynı personelin) eski hatırlatmasındaki numara taşınır —
@@ -14829,9 +14872,15 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
         const telSet=new Set(eskiTelli.map(h=>String(h.tel).replace(/\D/g,"").slice(-10)));
         if(telSet.size===1) yeniHat.tel=eskiTelli[eskiTelli.length-1].tel;
       }
+      {
+        const _iptal = (hatirlatmalar||[]).filter(h=>h && !h.gonderildi && h.id!==hatId && ayniMusteriHat(h, musteri, yeniHat.tel, hatStaffId));
+        if(_iptal.length && typeof showToast==="function")
+          setTimeout(()=>showToast("ℹ "+musteri.trim()+" için bekleyen "+fmtT(_iptal[0].gonderiTarih)+" tarihli hatırlatma iptal edildi; yeni hatırlatma "+fmtT(yeniHat.gonderiTarih)+" tarihinde gönderilecek.","ba"), 900);
+      }
       setHatirlatmalar(p=>{
         // Aynı müşterinin gönderilmemiş eski hatırlatmasını buluttan da temizle (mükerrer engelleme)
         // Aynı müşteri = aynı ad + aynı telefon (telefon yoksa aynı personel) — adı aynı başka müşterinin hatırlatmasına dokunulmaz
+        // Müşterinin bekleyen (gönderilmemiş) hatırlatması — hangi hizmet için olursa olsun — iptal edilir, yenisi girer
         const eskiMi = h => !h.gonderildi && h.id!==hatId && ayniMusteriHat(h, musteri, yeniHat.tel, hatStaffId);
         p.filter(eskiMi).forEach(h=>dbSil("hatirlatmalar",h.id));
         const filtre = p.filter(h=>!eskiMi(h));
@@ -15305,8 +15354,12 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
                 if(musteri.trim()){
                   const _hatSahip = farkliSahipSahipBilgi ? farkliSahipSahipBilgi.sahipId : (aktifKullanici?.id||"");
                   const mevcut=(hatirlatmalar||[]).find(h=>!h.gonderildi&&ayniMusteriHat(h, musteri, _telKontrol, _hatSahip));
-                  if(mevcut){setMevcutHatirlatma(mevcut);setHatirlatmaUyari(true);return;}
+                  // Eskisi varsa SORMADAN devam: kayıt kaydedilince eski gönderilmemiş hatırlatma otomatik yenisiyle değişir.
+                  // (Değiştirme kaydet() içinde yapılır; kayıttan vazgeçilirse eski hatırlatma yerinde kalır.)
+                  setMevcutHatirlatma(mevcut||null);
                 }
+                // Kutu her işaretlendiğinde seçilen hizmetler denetlenir: saç kesimi yoksa konu sorulur
+                if(!_hatSacVar && _hatHizAdlari.length) setHatHizmetSor("kutu");
               }
               setHatirlatmaSec(p=>!p);
             }},
@@ -15320,11 +15373,30 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
               )
             ),
             div({style:{flex:1}},
-              div({style:{fontSize:14,fontWeight:600,letterSpacing:"-.1px",color:hatirlatmaSec?"#1a4d8f":"#2d3748"}},"Saç Kesimi Hatırlatması"),
+              div({style:{fontSize:14,fontWeight:600,letterSpacing:"-.1px",color:hatirlatmaSec?"#1a4d8f":"#2d3748"}},hatEtkinHizmet ? hatEtkinHizmet+" Hatırlatması" : (_hatHizAdlari.length ? "Hatırlatma Mesajı" : "Saç Kesimi Hatırlatması")),
               div({style:{fontSize:12,color:hatirlatmaSec?"#4a7ab5":"#718096",marginTop:2}},(Math.max(1,parseInt(hatirlatmaGun)||20))+" gün sonra otomatik hatırlatma planla")
             )
           ),
           hatirlatmaSec&&div({style:{padding:"11px 14px 13px",background:"rgba(240,245,255,.9)",borderTop:"1px solid rgba(37,99,168,.10)"}},
+            div({"data-t":"hat-konu",style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",
+              fontSize:12.5,color:hatEtkinHizmet?"#1a4d8f":"#8a5a00",marginBottom:10,lineHeight:1.45}},
+              hatEtkinHizmet
+                ? span(null,"Hatırlatma konusu: ",h("b",null,hatEtkinHizmet))
+                : span(null,_hatHizAdlari.length?"⚠ Seçilen hizmetlerde saç kesimi yok — kaydederken hangi hizmet için hatırlatılacağı sorulacak.":"Hatırlatma konusu: hizmet seçildiğinde belirlenecek"),
+              !_hatSacVar&&hatEtkinHizmet&&_hatHizAdlari.length>1&&btn({type:"button",style:{padding:"3px 9px",borderRadius:7,border:"1px solid rgba(37,99,168,.3)",background:"#fff",color:"#2563A8",fontSize:11.5,fontWeight:600,cursor:"pointer"},
+                onClick:(e)=>{e.preventDefault(); setHatHizmetSor(true);}},"Değiştir")
+            ),
+            (()=>{
+              // Aynı müşterinin AYNI HİZMET için gönderilmemiş hatırlatması varsa: kaydedince yenisiyle değişir
+              if(!musteri.trim()) return null;
+              const _sahip = farkliSahipSahipBilgi ? farkliSahipSahipBilgi.sahipId : (aktifKullanici?.id||"");
+              const m = (hatirlatmalar||[]).find(x=>x && !x.gonderildi && ayniMusteriHat(x, musteri, tel||farkliSahipGercekTel||"", _sahip));
+              if(!m) return null;
+              return div({"data-t":"hat-degisecek",style:{fontSize:12,color:"#8a5a00",background:"rgba(255,159,10,.10)",
+                border:"1px solid rgba(255,159,10,.3)",borderRadius:9,padding:"7px 10px",marginBottom:10,lineHeight:1.45}},
+                "ℹ Bu müşterinin "+fmtT(m.gonderiTarih)+" tarihli bekleyen "+hatHizmetAdi(m)+" hatırlatması var"+(m.staffAd?" ("+m.staffAd+")":"")+
+                ". Kaydettiğinizde bu hatırlatma iptal edilecek ve yeni tarihli hatırlatma girilecek.");
+            })(),
             // Kaç gün sonra? — öneri 20, personel değiştirir
             div({style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,marginBottom:10}},
               div({style:{fontSize:13,fontWeight:600,color:"#1a4d8f",letterSpacing:"-.1px"}},"Kaç gün sonra gönderilsin?"),
@@ -15371,6 +15443,24 @@ function KayitForm({stokBaslangic, gecmisKayitlar, ilk, musteriDB, personeller, 
               )
             )
           ),
+          hatHizmetSor&&ReactDOM.createPortal(div({"data-t":"hat-hizmet-sor",style:{position:"fixed",inset:0,background:"rgba(0,0,0,.45)",zIndex:10050,
+              display:"flex",alignItems:"center",justifyContent:"center",padding:16},onClick:()=>{ if(hatHizmetSor==="kutu") setHatirlatmaSec(false); setHatHizmetSor(false); }},
+            div({style:{background:"#fff",borderRadius:16,padding:"20px 18px 16px",width:"100%",maxWidth:380,boxShadow:"0 12px 40px rgba(0,0,0,.25)"},onClick:e=>e.stopPropagation()},
+              div({style:{fontSize:16,fontWeight:700,color:"#1a4d8f",marginBottom:6}},"🔔 Hatırlatma Konusu"),
+              div({style:{fontSize:13.5,color:"#4a5568",lineHeight:1.5,marginBottom:14}},
+                _hatSacVar ? "Hangi hizmet ile alakalı hatırlatma mesajı göndermek istiyorsunuz?"
+                  : "Seçilen hizmetler arasında saç kesimi yok. Hangi hizmet ile alakalı hatırlatma mesajı göndermek istiyorsunuz?"),
+              div({style:{display:"flex",flexDirection:"column",gap:8}},
+                _hatHizAdlari.map(ad=>btn({key:ad,type:"button","data-t":"hat-hizmet-sec",
+                  style:{padding:"12px 14px",borderRadius:11,border:"1.5px solid "+(hatEtkinHizmet===ad?"#2563A8":"rgba(37,99,168,.25)"),
+                    background:hatEtkinHizmet===ad?"rgba(37,99,168,.08)":"#fff",color:"#1a4d8f",fontSize:14,fontWeight:600,textAlign:"left",cursor:"pointer"},
+                  onClick:()=>{ const devam=hatHizmetSor==="kaydet"; setHatHizmet(ad); setHatHizmetSor(false); if(devam) kaydet(ad); }},ad))
+              ),
+              div({style:{fontSize:11.5,color:"#718096",marginTop:10,lineHeight:1.45}},"Mesaj metni seçtiğiniz hizmete göre otomatik düzenlenir ve günü geldiğinde bu metinle gönderilir."),
+              btn({type:"button",style:{marginTop:12,width:"100%",padding:"11px 0",borderRadius:11,border:"1px solid rgba(0,0,0,.12)",background:"#f7f8fa",color:"#4a5568",fontSize:13.5,fontWeight:600,cursor:"pointer"},
+                onClick:()=>{ if(hatHizmetSor==="kutu") setHatirlatmaSec(false); setHatHizmetSor(false); }},"Vazgeç")
+            )
+          ), document.body),
           hatirlatmaUyari&&mevcutHatirlatma&&div({style:{position:"fixed",top:0,left:0,right:0,bottom:0,
             background:"rgba(0,0,0,.7)",zIndex:9999,display:"flex",alignItems:"center",justifyContent:"center",padding:20}},
             div({style:{background:"var(--bg2)",border:"1.5px solid rgba(37,99,168,.4)",borderRadius:14,padding:20,maxWidth:340,width:"100%"}},
@@ -25027,8 +25117,8 @@ if(DB) dbUpsertAyar("tema",tema);
           div({style:{fontSize:18,color:"#1A4D8F",fontWeight:700,marginBottom:8,textAlign:"center",letterSpacing:-.3}},"Gönderilecek Hatırlatmanız Var"),
           div({style:{fontSize:13,color:"var(--di)",marginBottom:14,lineHeight:1.7,textAlign:"center"}},
             vadesiPop.length===1
-              ? h(Fragment,null,h("strong",{style:{color:"var(--tx)"}},vadesiPop[0].musteriAd)," için WhatsApp saç kesimi hatırlatması gönderme zamanı geldi.")
-              : vadesiPop.length+" müşteri için WhatsApp saç kesimi hatırlatması gönderme zamanı geldi."),
+              ? h(Fragment,null,h("strong",{style:{color:"var(--tx)"}},vadesiPop[0].musteriAd)," için WhatsApp "+_hzKucuk(hatHizmetAdi(vadesiPop[0]))+" hatırlatması gönderme zamanı geldi.")
+              : vadesiPop.length+" müşteri için WhatsApp hatırlatması gönderme zamanı geldi."),
           div({style:{background:"rgba(37,99,168,.06)",border:"1px solid rgba(37,99,168,.18)",borderRadius:14,padding:"10px 14px",marginBottom:18,maxHeight:160,overflowY:"auto"}},
             vadesiPop.slice(0,8).map(h3=>
               div({key:h3.id,style:{fontSize:13,color:"#1a4d8f",padding:"5px 0",borderBottom:"1px solid rgba(37,99,168,.1)"}},"👤 "+h3.musteriAd)
@@ -26247,11 +26337,11 @@ if(DB) dbUpsertAyar("tema",tema);
                 div({style:{fontWeight:700,color:"#b86e00",marginBottom:3}},
                   digerHatlar.length>0 ? "⚠ Bu müşterinin yeni bir hatırlatması daha var" : "ℹ Müşteri bu hatırlatmadan sonra tekrar geldi"),
                 sonZiyaret && div({style:{color:"var(--tx)"}},"Son ziyaret: ",h("b",null,fmtT(sonZiyaret)),
-                  sonradanGeldi ? h("span",{style:{color:"var(--mu)"}}," · bu hatırlatmadaki kesimden ("+fmtT(hizmetTarihiStr)+") sonra") : null),
+                  sonradanGeldi ? h("span",{style:{color:"var(--mu)"}}," · bu hatırlatmadaki "+(hatTipNorm(h2.tip)==="sacKesimi"?"kesimden":"işlemden")+" ("+fmtT(hizmetTarihiStr)+") sonra") : null),
                 digerHatlar.slice(0,2).map(x=>{ const gf = x.gonderiTarih ? gunFarki(x.gonderiTarih) : null;
                   return div({key:x.id,style:{color:"var(--tx)"}},"Planlanan hatırlatma: ",h("b",null,fmtT(x.gonderiTarih)),
                     gf!==null ? h("span",{style:{color:"var(--mu)"}}," · "+(gf>0?gf+" gün sonra":gf===0?"bugün":(-gf)+" gün önce vadesi geldi")) : null,
-                    x.hizmetTarihi ? h("span",{style:{color:"var(--mu)"}}," · kesim "+fmtT(x.hizmetTarihi)) : null); }),
+                    x.hizmetTarihi ? h("span",{style:{color:"var(--mu)"}}," · "+(hatTipNorm(x.tip)==="sacKesimi"?"kesim":_hzKucuk(hatHizmetAdi(x)))+" "+fmtT(x.hizmetTarihi)) : null); }),
                 digerHatlar.length>2 && div({style:{color:"var(--mu)"}},"+"+(digerHatlar.length-2)+" hatırlatma daha"),
                 div({style:{color:"var(--mu)",fontSize:11.5,marginTop:3}},
                   digerHatlar.length>0 ? "Bu eski hatırlatmayı gönderebilir ya da \"Hatırlatmaktan Vazgeç\" ile kapatabilirsiniz; yenisi kendi gününde gelir."
@@ -26262,14 +26352,14 @@ if(DB) dbUpsertAyar("tema",tema);
                   div({style:{minWidth:0}},
                     div({style:{fontSize:15,color:"var(--tx)",fontWeight:500,marginBottom:4}},"💇 "+h2.musteriAd),
                     h2.tel&&div({style:{fontSize:13,color:"#5a7a9a",marginBottom:4}},"📞 "+h2.tel+(telKayittan?" · müşteri kaydından":"")),
-                    div({style:{fontSize:12,color:"var(--mu)"}},"Hatırlatma: "+fmtT(h2.gonderiTarih))
+                    div({style:{fontSize:12,color:"var(--mu)"}},"Hatırlatma: "+fmtT(h2.gonderiTarih)+" · "+hatHizmetAdi(h2))
                   ),
                   yeniHatKutusu
                 ),
                 otoDurum&&div({style:{fontSize:12,fontWeight:600,color:otoDurum.renk,marginBottom:6,lineHeight:1.4}},otoDurum.metin),
                 div({style:{fontSize:13,color:"#7a9aba",background:"rgba(37,99,168,.05)",
                   borderRadius:7,padding:"7px 9px",marginBottom:8,lineHeight:1.5,whiteSpace:"pre-line"}},
-                  fotoEkli ? fotoSatiriEkle(mesajMetni, HAT_FOTO_SATIRI) : mesajMetni
+                  fotoEkli ? fotoSatiriEkle(mesajMetni, hatFotoSatiri(h2)) : mesajMetni
                 ),
                 _uretilen&&div({style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginTop:-3,marginBottom:9}},
                   div({style:{fontSize:11.5,color:"var(--mu)"}},"Mesaj "+(((sablonNo%HAT_SABLONLARI.length)+HAT_SABLONLARI.length)%HAT_SABLONLARI.length+1)+" / "+HAT_SABLONLARI.length),
@@ -26299,13 +26389,13 @@ if(DB) dbUpsertAyar("tema",tema);
                         onClick:async()=>{
                           // Fotoğraf yalnızca bu cihazdaysa (bağlantısı yoksa) ancak paylaşım menüsüyle gönderilebilir
                           if(fotoEkli && !linkliFoto && paylasimDestekli){
-                            const ok = await fotoIleMesajPaylas(sonFoto.hepsi.map(x=>x.u), fotoSatiriEkle(mesajMetni, HAT_FOTO_SATIRI));
+                            const ok = await fotoIleMesajPaylas(sonFoto.hepsi.map(x=>x.u), fotoSatiriEkle(mesajMetni, hatFotoSatiri(h2)));
                             if(ok===true){ gonderildiKaydet(); gonderildiIsaretle(); showToast("Gönderildi olarak işaretlendi","ba"); }
                             else if(ok===false) showToast("Bu cihaz fotoğraf paylaşımını desteklemiyor","uy");
                             return;
                           }
                           // Müşterinin numarası seçili sohbet açılır. Fotoğraf eklendiyse fotoğraf bağlantısı, yoksa APRON logosu bağlantı önizlemesi olarak gider.
-                          const metin = linkliFoto ? fotoSatiriEkle(mesajMetni, HAT_FOTO_SATIRI+"\n"+sonFoto.url) : mesajMetni;
+                          const metin = linkliFoto ? fotoSatiriEkle(mesajMetni, hatFotoSatiri(h2)+"\n"+sonFoto.url) : mesajMetni;
                           waSohbetAc(telFmt(), metin);
                           gonderildiKaydet();
                           gonderildiIsaretle();
