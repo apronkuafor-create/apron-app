@@ -1480,7 +1480,9 @@ const WA_VARSAYILAN = {aktif:false, saat:12, sacSablon:"apron_sac", sablon:"apro
 // Gönderim aralığı: 12:00 – 17:00 (sunucu da aynı aralığı uygular). Eski kayıtlı saat bu aralığa çekilir.
 const WA_BAS_SAAT = 12, WA_BIT_SAAT = 17;
 const waSaat = (a) => Math.min(Math.max(Number(a&&a.saat)||WA_BAS_SAAT, WA_BAS_SAAT), WA_BIT_SAAT-1);
-const waShardMi = id => id===WA_AYAR_ID || id===WA_GUNLUK_ID || id===WA_FOTO_SECIM_ID || id===WA_RET_ID || id===HAT_SON_ID || id===LISTE_SIRA_ID;
+// SITE_ID: apronbusiness.com'da gösterilen kampanya/fotoğraf/video içeriği (yalnız yönetici düzenler; site "site-icerik" fonksiyonundan okur)
+const SITE_ID = "siteIcerik";
+const waShardMi = id => id===WA_AYAR_ID || id===WA_GUNLUK_ID || id===WA_FOTO_SECIM_ID || id===WA_RET_ID || id===HAT_SON_ID || id===LISTE_SIRA_ID || id===SITE_ID;
 const _waLsOku = (k, v) => { try{ const x=JSON.parse(localStorage.getItem(k)||"null"); return (x&&typeof x==="object"&&!Array.isArray(x))?x:v; }catch(e){ return v; } };
 let _wa = {
   [WA_AYAR_ID]: {...WA_VARSAYILAN, ..._waLsOku("apron_wa_ayar", {})},
@@ -1488,8 +1490,9 @@ let _wa = {
   [WA_RET_ID]: _waLsOku("apron_wa_mesaj_ret", {}),
   [HAT_SON_ID]: _waLsOku("apron_hat_son_sablon", {}),
   [LISTE_SIRA_ID]: _waLsOku("apron_liste_sirasi", {}),
+  [SITE_ID]: _waLsOku("apron_site_icerik", {}),
 };
-const _waLsAnahtar = {[WA_AYAR_ID]:"apron_wa_ayar",[WA_GUNLUK_ID]:"apron_wa_gunluk",[WA_RET_ID]:"apron_wa_mesaj_ret",[HAT_SON_ID]:"apron_hat_son_sablon",[LISTE_SIRA_ID]:"apron_liste_sirasi"};
+const _waLsAnahtar = {[WA_AYAR_ID]:"apron_wa_ayar",[WA_GUNLUK_ID]:"apron_wa_gunluk",[WA_RET_ID]:"apron_wa_mesaj_ret",[HAT_SON_ID]:"apron_hat_son_sablon",[LISTE_SIRA_ID]:"apron_liste_sirasi",[SITE_ID]:"apron_site_icerik"};
 const _waBildir = (id) => { lsSetJSON(_waLsAnahtar[id], _wa[id]); _fdDinle.forEach(f=>{ try{ f(); }catch(e){} }); };
 const waBulutUygula = (id, deger) => {
   if(id===WA_FOTO_SECIM_ID) return; // kaldırılan fotoğraf özelliğinin eski kaydı
@@ -1669,6 +1672,213 @@ const waHatDurum = (h2) => {
   const simdiSaat = new Date().getHours();
   return {renk:"#2563a8", metin:"🤖 "+(simdiSaat >= WA_BIT_SAAT ? "Yarın saat "+s+" civarı" : simdiSaat < _sa ? "Bugün saat "+s+" civarı" : "Bir saat içinde")+" otomatik gönderilecek"};
 };
+// ── Web sitesi içeriği (apronbusiness.com) ─────────────────────────────────
+// {kampanyalar:[{id,baslik,metin,gorsel,bas,bit,aktif}], fotolar:[{id,url,aciklama}], videolar:[{id,url,aciklama}]}
+const SITE_FOTO_SINIR = 24, SITE_KAMP_SINIR = 10, SITE_VIDEO_SINIR = 12;
+const siteIcerik = () => {
+  const d = _wa[SITE_ID] || {};
+  return {kampanyalar:Array.isArray(d.kampanyalar)?d.kampanyalar:[], fotolar:Array.isArray(d.fotolar)?d.fotolar:[], videolar:Array.isArray(d.videolar)?d.videolar:[]};
+};
+const siteIcerikKaydet = (yeni) => {
+  const d = {...siteIcerik(), ...yeni, guncelleme:new Date().toISOString()};
+  _wa = {..._wa, [SITE_ID]: d}; _waBildir(SITE_ID);
+  _ayarYazimImza(SITE_ID, _ayarImza(d));
+  return dbUpsert("ayarlar", {id:SITE_ID, deger:d}, "isletme_id,id");
+};
+// Video bağlantısı: YouTube (watch/shorts/youtu.be) veya Instagram (p/reel/tv) — değilse null
+const siteVideoCoz = (url) => {
+  const u = String(url||"").trim();
+  let m = u.match(/^https?:\/\/(?:www\.|m\.)?youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)([A-Za-z0-9_-]{6,20})/) || u.match(/^https?:\/\/youtu\.be\/([A-Za-z0-9_-]{6,20})/);
+  if(m) return {tur:"youtube", kod:m[1]};
+  m = u.match(/^https?:\/\/(?:www\.)?instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,40})/);
+  if(m) return {tur:"instagram", kod:m[2], tip:(m[1]==="reels"?"reel":m[1])};
+  return null;
+};
+const _siteGorselYol = (url) => { const m=String(url||"").match(/\/object\/public\/gorseller\/(.+)$/); return m?decodeURIComponent(m[1]):null; };
+const _siteGorselSil = (url) => { const y=_siteGorselYol(url); if(y && DB){ try{ DB.storage.from(GORSEL_BUCKET).remove([y]).catch(()=>{}); }catch(e){} } };
+const siteBugun = () => { try{ return new Date().toLocaleDateString("en-CA",{timeZone:"Europe/Istanbul"}); }catch(e){ return new Date().toISOString().slice(0,10); } };
+const siteKampDurum = (k) => {
+  const b = siteBugun();
+  if(!k.aktif) return ["Yayında değil","#86868B"];
+  if(k.bas && k.bas > b) return ["Başlamadı ("+fmtT(k.bas)+")","#FF9500"];
+  if(k.bit && k.bit < b) return ["Süresi bitti","#86868B"];
+  return ["Sitede yayında","#34C759"];
+};
+function WebSitesiPanel({showToast}){
+  useFotoDeposu();
+  const ic = siteIcerik();
+  const [kForm, setKForm] = useState(null);      // null | {id?, baslik, metin, gorsel, bas, bit, aktif, dosya}
+  const [yukleniyor, setYukleniyor] = useState(""); // "" | mesaj
+  const [vUrl, setVUrl] = useState(""); const [vAc, setVAc] = useState("");
+  const fotoInp = useRef(null), kampInp = useRef(null);
+  const toast = (m,t) => { if(showToast) showToast(m,t||"ba"); };
+  const kart = {background:"#fff",border:"1px solid rgba(0,0,0,.08)",borderRadius:14,padding:16,marginBottom:12,boxShadow:"0 1px 6px rgba(0,0,0,.04)"};
+  const baslik = {fontSize:12,fontWeight:700,color:"#0071E3",letterSpacing:1.4,textTransform:"uppercase",marginBottom:10};
+  const acik = {fontSize:13,color:"#3a3a3c",lineHeight:1.55,marginBottom:10};
+  const inpS = {width:"100%",boxSizing:"border-box",padding:"10px 12px",borderRadius:10,border:"1px solid #d1d1d6",fontSize:14,fontFamily:"inherit",background:"#fff",color:"#1D1D1F"};
+  const btnA = {padding:"10px 14px",borderRadius:10,border:"none",background:"#0071E3",color:"#fff",fontSize:13.5,fontWeight:700,cursor:"pointer"};
+  const btnB = {padding:"10px 14px",borderRadius:10,border:"1px solid #e5e5ea",background:"#f6f6f8",color:"#1D1D1F",fontSize:13.5,fontWeight:600,cursor:"pointer"};
+  const btnSil = {padding:"7px 10px",borderRadius:8,border:"1px solid rgba(255,59,48,.25)",background:"rgba(255,59,48,.06)",color:"#FF3B30",fontSize:12.5,fontWeight:600,cursor:"pointer"};
+  const lb = (t) => h("div",{style:{fontSize:12,fontWeight:600,color:"#6E6E73",margin:"10px 0 5px"}},t);
+  const gorselHazirla = async (file) => {
+    const kucuk = await resimKucult(file, 1600, 0.82);
+    const url = await gorselYukle(kucuk, "site.jpg", {cacheControl:"31536000"});
+    if(!url) throw new Error("yüklenemedi");
+    return url;
+  };
+  // ── Kampanya kaydet
+  const kampKaydet = async () => {
+    const f = kForm; if(!f) return;
+    if(!String(f.baslik||"").trim()){ toast("Kampanya başlığı yazın","uy"); return; }
+    if(f.bas && f.bit && f.bit < f.bas){ toast("Bitiş tarihi başlangıçtan önce olamaz","uy"); return; }
+    let gorsel = f.gorsel || "";
+    try{
+      if(f.dosya){ setYukleniyor("Görsel yükleniyor…"); gorsel = await gorselHazirla(f.dosya); }
+    }catch(e){ setYukleniyor(""); toast("Görsel yüklenemedi — internet bağlantısını kontrol edin","uy"); return; }
+    setYukleniyor("");
+    const eski = ic.kampanyalar.find(k=>k.id===f.id);
+    if(eski && eski.gorsel && eski.gorsel!==gorsel) _siteGorselSil(eski.gorsel);
+    const k = {id:f.id||("k"+Date.now()), baslik:String(f.baslik).trim().slice(0,120), metin:String(f.metin||"").trim().slice(0,1000),
+      gorsel, bas:f.bas||"", bit:f.bit||"", aktif:f.aktif!==false};
+    const liste = eski ? ic.kampanyalar.map(x=>x.id===k.id?k:x) : [k, ...ic.kampanyalar];
+    siteIcerikKaydet({kampanyalar:liste});
+    setKForm(null);
+    toast(eski?"Kampanya güncellendi":"Kampanya eklendi — sitede birkaç dakika içinde görünür");
+  };
+  const kampSil = (k) => {
+    if(!confirm("“"+k.baslik+"” kampanyası silinsin mi?")) return;
+    if(k.gorsel) _siteGorselSil(k.gorsel);
+    siteIcerikKaydet({kampanyalar:ic.kampanyalar.filter(x=>x.id!==k.id)});
+    toast("Kampanya silindi");
+  };
+  const kampAcKapa = (k) => {
+    siteIcerikKaydet({kampanyalar:ic.kampanyalar.map(x=>x.id===k.id?{...x,aktif:!x.aktif}:x)});
+    toast(k.aktif?"Kampanya yayından kaldırıldı":"Kampanya yayına alındı");
+  };
+  // ── Fotoğraf ekle
+  const fotoEkle = async (files) => {
+    const arr = Array.from(files||[]).filter(f=>/^image\//.test(f.type||"") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name||""));
+    if(!arr.length) return;
+    const yer = SITE_FOTO_SINIR - ic.fotolar.length;
+    if(yer<=0){ toast("En fazla "+SITE_FOTO_SINIR+" fotoğraf eklenebilir. Önce eskilerden silin.","uy"); return; }
+    const secilen = arr.slice(0,yer);
+    const yeniler = [];
+    for(let i=0;i<secilen.length;i++){
+      setYukleniyor("Fotoğraf yükleniyor ("+(i+1)+"/"+secilen.length+")…");
+      try{ const url = await gorselHazirla(secilen[i]); yeniler.push({id:"f"+Date.now()+"_"+i, url, aciklama:""}); }
+      catch(e){ toast((i+1)+". fotoğraf yüklenemedi","uy"); }
+    }
+    setYukleniyor("");
+    if(yeniler.length){
+      siteIcerikKaydet({fotolar:[...yeniler, ...siteIcerik().fotolar]});
+      toast(yeniler.length+" fotoğraf eklendi"+(arr.length>secilen.length?" (sınır nedeniyle "+(arr.length-secilen.length)+" tanesi eklenmedi)":""));
+    }
+  };
+  const fotoSil = (f) => {
+    if(!confirm("Bu fotoğraf siteden silinsin mi?")) return;
+    _siteGorselSil(f.url);
+    siteIcerikKaydet({fotolar:ic.fotolar.filter(x=>x.id!==f.id)});
+    toast("Fotoğraf silindi");
+  };
+  const fotoAciklama = (f, v) => siteIcerikKaydet({fotolar:ic.fotolar.map(x=>x.id===f.id?{...x,aciklama:String(v||"").slice(0,140)}:x)});
+  const fotoTasi = (i, yon) => {
+    const a=[...ic.fotolar]; const j=i+yon; if(j<0||j>=a.length) return;
+    [a[i],a[j]]=[a[j],a[i]]; siteIcerikKaydet({fotolar:a});
+  };
+  // ── Video ekle
+  const videoEkle = () => {
+    const c = siteVideoCoz(vUrl);
+    if(!c){ toast("Geçerli bir YouTube veya Instagram video bağlantısı yapıştırın","uy"); return; }
+    if(ic.videolar.length>=SITE_VIDEO_SINIR){ toast("En fazla "+SITE_VIDEO_SINIR+" video eklenebilir","uy"); return; }
+    siteIcerikKaydet({videolar:[{id:"v"+Date.now(), url:vUrl.trim(), aciklama:vAc.trim().slice(0,140)}, ...ic.videolar]});
+    setVUrl(""); setVAc(""); toast("Video eklendi");
+  };
+  const videoSil = (v) => { if(!confirm("Bu video siteden kaldırılsın mı?")) return; siteIcerikKaydet({videolar:ic.videolar.filter(x=>x.id!==v.id)}); toast("Video kaldırıldı"); };
+
+  return h("div",{style:{fontFamily:"'Inter',-apple-system,BlinkMacSystemFont,system-ui,sans-serif"}},
+    // Bilgi
+    h("div",{style:kart},
+      h("div",{style:baslik},"🌐 Web Sitesi"),
+      h("div",{style:acik},"Buradan eklediğiniz kampanyalar, fotoğraflar ve videolar ",
+        h("a",{href:"https://apronbusiness.com",target:"_blank",rel:"noopener",style:{color:"#0071E3",fontWeight:600}},"apronbusiness.com"),
+        " adresinde görünür. Değişiklikler sitede birkaç dakika içinde güncellenir."),
+      h("div",{style:{fontSize:12,color:"#86868B",lineHeight:1.5}},"Müşteri görünen fotoğraf veya videoları yalnızca müşterinin izniyle ekleyin.")
+    ),
+    yukleniyor && h("div",{style:{...kart,background:"rgba(0,113,227,.06)",borderColor:"rgba(0,113,227,.25)",fontSize:13.5,fontWeight:600,color:"#0071E3"}},"⏳ "+yukleniyor),
+    // Kampanyalar
+    h("div",{style:kart,"data-t":"site-kampanyalar"},
+      h("div",{style:baslik},"📣 Kampanyalar ("+ic.kampanyalar.length+")"),
+      h("div",{style:acik},"Sitede “Kampanyalar” bölümünde görünür. Bitiş tarihi geçen kampanya sitede kendiliğinden gizlenir."),
+      !kForm && h("button",{type:"button",style:{...btnA,width:"100%",marginBottom:ic.kampanyalar.length?12:0},"data-t":"site-kamp-yeni",
+        onClick:()=>{ if(ic.kampanyalar.length>=SITE_KAMP_SINIR){ toast("En fazla "+SITE_KAMP_SINIR+" kampanya olabilir. Eskilerden silin.","uy"); return; } setKForm({baslik:"",metin:"",gorsel:"",bas:siteBugun(),bit:"",aktif:true}); }},"+ Yeni kampanya"),
+      kForm && h("div",{style:{border:"1px solid #d1d1d6",borderRadius:12,padding:14,marginBottom:12,background:"#fafafa"},"data-t":"site-kamp-form"},
+        lb("Başlık *"),
+        h("input",{style:inpS,value:kForm.baslik,maxLength:120,placeholder:"Örn: Damat paketinde %20 indirim","data-t":"site-kamp-baslik",onChange:e=>setKForm({...kForm,baslik:e.target.value})}),
+        lb("Açıklama"),
+        h("textarea",{style:{...inpS,minHeight:80,resize:"vertical"},value:kForm.metin,maxLength:1000,placeholder:"Kampanyanın ayrıntıları, koşulları…","data-t":"site-kamp-metin",onChange:e=>setKForm({...kForm,metin:e.target.value})}),
+        h("div",{style:{display:"flex",gap:10}},
+          h("div",{style:{flex:1}},lb("Başlangıç"),h("input",{type:"date",style:inpS,value:kForm.bas,"data-t":"site-kamp-bas",onChange:e=>setKForm({...kForm,bas:e.target.value})})),
+          h("div",{style:{flex:1}},lb("Bitiş (boş = süresiz)"),h("input",{type:"date",style:inpS,value:kForm.bit,"data-t":"site-kamp-bit",onChange:e=>setKForm({...kForm,bit:e.target.value})}))
+        ),
+        lb("Görsel (isteğe bağlı)"),
+        (kForm.dosyaOnizleme||kForm.gorsel) && h("div",{style:{display:"flex",alignItems:"center",gap:10,marginBottom:8}},
+          h("img",{src:kForm.dosyaOnizleme||kForm.gorsel,alt:"",style:{width:96,height:64,objectFit:"cover",borderRadius:8,border:"1px solid #e5e5ea"}}),
+          h("button",{type:"button",style:btnSil,onClick:()=>setKForm({...kForm,gorsel:"",dosya:null,dosyaOnizleme:""})},"Görseli kaldır")),
+        h("input",{type:"file",accept:"image/*",ref:kampInp,style:{display:"none"},"data-t":"site-kamp-dosya",onChange:e=>{ const f=e.target.files&&e.target.files[0]; if(f) setKForm({...kForm,dosya:f,dosyaOnizleme:URL.createObjectURL(f)}); e.target.value=""; }}),
+        h("button",{type:"button",style:{...btnB,width:"100%"},onClick:()=>kampInp.current&&kampInp.current.click()},(kForm.dosyaOnizleme||kForm.gorsel)?"🖼 Görseli değiştir":"🖼 Görsel seç"),
+        h("div",{style:{display:"flex",gap:10,marginTop:14}},
+          h("button",{type:"button",style:{...btnB,flex:1},onClick:()=>setKForm(null)},"Vazgeç"),
+          h("button",{type:"button",style:{...btnA,flex:1},disabled:!!yukleniyor,"data-t":"site-kamp-kaydet",onClick:kampKaydet},kForm.id?"Güncelle":"Kaydet"))
+      ),
+      ic.kampanyalar.map(k=>{ const [dm,dr]=siteKampDurum(k); return h("div",{key:k.id,"data-t":"site-kamp-satir",style:{display:"flex",gap:12,padding:"12px 0",borderTop:"1px solid rgba(0,0,0,.06)",alignItems:"flex-start"}},
+        k.gorsel ? h("img",{src:k.gorsel,alt:"",style:{width:64,height:48,objectFit:"cover",borderRadius:8,flexShrink:0}}) : h("div",{style:{width:64,height:48,borderRadius:8,background:"#f2f2f7",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,flexShrink:0}},"📣"),
+        h("div",{style:{flex:1,minWidth:0}},
+          h("div",{style:{fontSize:14.5,fontWeight:600,color:"#1D1D1F"}},k.baslik),
+          h("div",{style:{fontSize:12,color:dr,fontWeight:600,marginTop:2}},"● "+dm),
+          h("div",{style:{fontSize:12,color:"#86868B",marginTop:2}},(k.bas?fmtT(k.bas):"—")+" → "+(k.bit?fmtT(k.bit):"süresiz")),
+          h("div",{style:{display:"flex",gap:8,marginTop:8,flexWrap:"wrap"}},
+            h("button",{type:"button",style:{...btnB,padding:"7px 10px",fontSize:12.5},onClick:()=>setKForm({...k,dosya:null,dosyaOnizleme:""})},"Düzenle"),
+            h("button",{type:"button",style:{...btnB,padding:"7px 10px",fontSize:12.5},onClick:()=>kampAcKapa(k)},k.aktif?"Yayından kaldır":"Yayına al"),
+            h("button",{type:"button",style:btnSil,onClick:()=>kampSil(k)},"Sil")))
+      ); })
+    ),
+    // Fotoğraflar
+    h("div",{style:kart,"data-t":"site-fotolar"},
+      h("div",{style:baslik},"📷 Fotoğraflar ("+ic.fotolar.length+"/"+SITE_FOTO_SINIR+")"),
+      h("div",{style:acik},"Sitede “Salonumuzdan” bölümünde görünür. Fotoğraflar yüklenirken otomatik küçültülür. Sıralamayı oklarla değiştirebilirsiniz; ilk fotoğraf en başta görünür."),
+      h("input",{type:"file",accept:"image/*",multiple:true,ref:fotoInp,style:{display:"none"},"data-t":"site-foto-dosya",onChange:e=>{ const fs=e.target.files; fotoEkle(fs); e.target.value=""; }}),
+      h("button",{type:"button",style:{...btnA,width:"100%"},disabled:!!yukleniyor,"data-t":"site-foto-ekle",onClick:()=>fotoInp.current&&fotoInp.current.click()},"+ Fotoğraf ekle"),
+      ic.fotolar.length>0 && h("div",{style:{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(140px,1fr))",gap:10,marginTop:12}},
+        ic.fotolar.map((f,i)=>h("div",{key:f.id,"data-t":"site-foto-oge",style:{border:"1px solid #e5e5ea",borderRadius:10,overflow:"hidden",background:"#fff"}},
+          h("img",{src:f.url,alt:"",style:{width:"100%",aspectRatio:"4/3",objectFit:"cover",display:"block"}}),
+          h("div",{style:{padding:8}},
+            h("input",{style:{...inpS,padding:"6px 8px",fontSize:12.5},defaultValue:f.aciklama||"",placeholder:"Açıklama (isteğe bağlı)",maxLength:140,onBlur:e=>{ if((e.target.value||"")!==(f.aciklama||"")) fotoAciklama(f,e.target.value); }}),
+            h("div",{style:{display:"flex",gap:6,marginTop:6}},
+              h("button",{type:"button",title:"Öne al",style:{...btnB,padding:"5px 8px",fontSize:12,flex:1},disabled:i===0,onClick:()=>fotoTasi(i,-1)},"◀"),
+              h("button",{type:"button",title:"Geri al",style:{...btnB,padding:"5px 8px",fontSize:12,flex:1},disabled:i===ic.fotolar.length-1,onClick:()=>fotoTasi(i,1)},"▶"),
+              h("button",{type:"button",style:{...btnSil,padding:"5px 8px",fontSize:12,flex:1},onClick:()=>fotoSil(f)},"Sil")))
+        )))
+    ),
+    // Videolar
+    h("div",{style:kart,"data-t":"site-videolar"},
+      h("div",{style:baslik},"🎬 Videolar ("+ic.videolar.length+")"),
+      h("div",{style:acik},"Videoyu önce Instagram'a veya YouTube'a yükleyin, sonra paylaşım bağlantısını buraya yapıştırın. Video sitede oynatılır."),
+      lb("Video bağlantısı"),
+      h("input",{style:inpS,value:vUrl,placeholder:"https://www.instagram.com/reel/… veya https://youtu.be/…","data-t":"site-video-url",onChange:e=>setVUrl(e.target.value)}),
+      vUrl && !siteVideoCoz(vUrl) && h("div",{style:{fontSize:12,color:"#FF3B30",marginTop:5}},"Bu bağlantı tanınmadı. Instagram gönderi/reel veya YouTube video bağlantısı olmalı."),
+      lb("Açıklama (isteğe bağlı)"),
+      h("input",{style:inpS,value:vAc,maxLength:140,placeholder:"Örn: Skin fade kesim","data-t":"site-video-ac",onChange:e=>setVAc(e.target.value)}),
+      h("button",{type:"button",style:{...btnA,width:"100%",marginTop:12},"data-t":"site-video-ekle",onClick:videoEkle},"+ Video ekle"),
+      ic.videolar.map(v=>{ const c=siteVideoCoz(v.url); return h("div",{key:v.id,"data-t":"site-video-satir",style:{display:"flex",gap:10,alignItems:"center",padding:"10px 0",borderTop:"1px solid rgba(0,0,0,.06)",marginTop:8}},
+        h("div",{style:{fontSize:22}},c&&c.tur==="youtube"?"▶️":"📸"),
+        h("div",{style:{flex:1,minWidth:0}},
+          h("div",{style:{fontSize:13.5,fontWeight:600,color:"#1D1D1F"}},v.aciklama||(c&&c.tur==="youtube"?"YouTube videosu":"Instagram videosu")),
+          h("a",{href:v.url,target:"_blank",rel:"noopener",style:{fontSize:12,color:"#0071E3",wordBreak:"break-all"}},v.url)),
+        h("button",{type:"button",style:btnSil,onClick:()=>videoSil(v)},"Kaldır")
+      ); })
+    )
+  );
+}
 // Yönetici → Ayarlar → WhatsApp Otomatik
 function WaOtomatikPanel({showToast}){
   useFotoDeposu();
@@ -30582,6 +30792,7 @@ if(DB) dbUpsertAyar("tema",tema);
             // Gruplar — ekip → yeşil
             ["rgba(40,160,80,.13)","👥","Gruplar",null,()=>{setAsek("ayarlar");setAySek("gruplar");}],
             ["rgba(37,211,102,.15)","💬","WhatsApp Otomatik",null,()=>{setAsek("ayarlar");setAySek("whatsapp");}],
+            ["rgba(0,113,227,.13)","🌐","Web Sitesi",null,()=>{setAsek("ayarlar");setAySek("websitesi");}],
             ["rgba(255,59,48,.13)","🔐","Güvenlik",null,()=>{setAsek("ayarlar");setAySek("guvenlik");}],
             ["rgba(40,130,90,.13)","🗂️","Yedekleme",null,()=>{setAsek("ayarlar");setAySek("yedekleme");}],
           ].map(([bg,ikon,lb,altSek,fn],i)=>
@@ -33388,6 +33599,7 @@ if(DB) dbUpsertAyar("tema",tema);
     ),
 
     aySek==="whatsapp"&&h(WaOtomatikPanel,{showToast}),
+    aySek==="websitesi"&&h(WebSitesiPanel,{showToast}),
     aySek==="guvenlik"&&div({style:{padding:"0",fontFamily:"'Inter',-apple-system,BlinkMacSystemFont,system-ui,sans-serif"}},
     div({style:{background:"var(--bg2)",border:"1px solid var(--br)",borderRadius:14,padding:18,marginBottom:14}},
     div({style:{fontSize:12,fontWeight:700,color:"var(--g)",letterSpacing:1.5,textTransform:"uppercase",marginBottom:16}},"ŞİFRE İŞLEMLERİ"),
